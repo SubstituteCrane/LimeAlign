@@ -62,7 +62,7 @@ The program works offline and needs no administrator rights. It only starts mini
     pip install -r requirements.txt pyinstaller
     pyinstaller --noconfirm release/limealign.spec
 
-GitHub Actions does the same for Windows and Ubuntu: *Actions → Build → Run workflow*. Pushing a tag with the version, such as `v1.0-beta9`, also prepares a draft release.
+GitHub Actions builds Windows and Ubuntu packages: *Actions → Build Windows and Ubuntu → Run workflow*. Pushing a tag with the version, such as `v1.0-beta9`, also prepares a draft release.
 
 ## License
 
