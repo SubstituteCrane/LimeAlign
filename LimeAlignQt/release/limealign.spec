@@ -2,10 +2,11 @@
 import os
 
 ROOT = os.path.dirname(SPECPATH)
+extra_datas = [(os.path.join(ROOT, d), d) for d in ("assets", "data") if os.path.isdir(os.path.join(ROOT, d))]
 a = Analysis(
     [os.path.join(ROOT, "limealign_qt.py")],
     pathex=[ROOT],
-    datas=[(os.path.join(ROOT, d), d) for d in ("assets", "data")] + [(os.path.join(ROOT, "README.md"), "."), (os.path.join(ROOT, "LICENSE"), "."), (os.path.join(SPECPATH, "THIRD_PARTY.md"), ".")],
+    datas=extra_datas + [(os.path.join(ROOT, "README.md"), "."), (os.path.join(ROOT, "LICENSE"), "."), (os.path.join(SPECPATH, "THIRD_PARTY.md"), ".")],
     hiddenimports=["sounddevice", "PySide6.QtSvg"],         # both are imported only when needed
     runtime_hooks=[os.path.join(SPECPATH, "rthook_portaudio.py")],
     excludes=["tkinter", "matplotlib", "scipy", "PIL", "pandas", "IPython", "pytest", "setuptools", "pip", "PyQt5", "PyQt6", "PySide2",
