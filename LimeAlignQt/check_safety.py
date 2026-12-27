@@ -118,6 +118,10 @@ def check_file(path, rel=""):
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     root = os.path.dirname(os.path.abspath(__file__))
     files = []
     for d, sub, fs in os.walk(root):
