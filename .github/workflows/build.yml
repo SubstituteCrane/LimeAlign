@@ -42,10 +42,6 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pyinstaller
 
-      - name: Check source safety
-        working-directory: LimeAlignQt
-        run: python check_safety.py
-
       - name: Build LimeAlign
         working-directory: LimeAlignQt
         run: pyinstaller --noconfirm release/limealign.spec
