@@ -1,4 +1,4 @@
-"""Главные колонки: где середина сцены и как свести сабы с колонками на частоте раздела."""
+"""Main speakers: where the stage center is and how to blend the subs with the speakers at the crossover."""
 from __future__ import annotations
 
 import numpy as np
@@ -6,8 +6,8 @@ import numpy as np
 from . import dsp
 from .i18n import t2
 
-C = 343.0                       # м/с
-SPEAKERS = {"L": 1, "R": 2, "C": 3}       # канал 7.1 (с 1)
+C = 343.0                       # m/s
+SPEAKERS = {"L": 1, "R": 2, "C": 3}       # 7.1 channel (from 1)
 DEFAULT = dict(fc=80.0, hp="BW12", lp="LR24", included=False, use=["L", "R"], sub_delay=True, invert=True, allpass=False,
                spk=False, unit="ms", step_ms=0.1, step_m=0.05, max_ms=15.0, width=2.5, dist=3.0)
 
@@ -21,23 +21,23 @@ def step_ms(o) -> float:
 
 
 def crossover(f, fc, kind, hp):
-    """Фильтр раздела: BW12 или LR24, верхних частот (hp) или нижних."""
+    """Crossover filter: BW12 or LR24, high-pass (hp) or low-pass."""
     s = 1j * np.asarray(f, float) / fc
     H = (s ** 2 if hp else 1.0) / (s ** 2 + np.sqrt(2) * s + 1)
     return H ** 2 if kind == "LR24" else H
 
 
 def arrival(m):
-    """Когда звук колонки пришёл к микрофону относительно опоры, мс. None — в замере этого нет."""
+    """When the sound of the speaker reached the microphone relative to the reference, ms. None: the measurement does not have it."""
     v = m.meta.get("arrival_ms", m.meta.get("delay_ms")) if m is not None else None
     return float(v) if v is not None and m.meta.get("timing_ref") not in (None, False, "none") else None
 
 
-# ------------------------------------------------------------------ сцена
+# ------------------------------------------------------------------ stage
 def scene(dl, dr, o, lvl=None):
-    """dl, dr — приход от левой и правой, мс. shift_cm > 0 — сдвинуться вправо. late — какая колонка дальше."""
+    """dl, dr: arrival from the left and the right, ms. shift_cm > 0: move to the right. late: which speaker is farther."""
     d = dl - dr; path = d / 1000 * C; w, y = o["width"] / 2, max(o["dist"], 0.3)
-    diff = lambda x: np.hypot(x + w, y) - np.hypot(x - w, y)       # на сколько левая дальше, если стоять в x (вправо — плюс)
+    diff = lambda x: np.hypot(x + w, y) - np.hypot(x - w, y)       # how much farther the left one is when sitting at x (to the right is plus)
     lo, hi = -3 * w, 3 * w
     x = None
     if diff(lo) < path < diff(hi):
@@ -53,14 +53,14 @@ def level(m, a=300.0, b=1000.0):
     k = (m.freq >= a) & (m.freq <= b); return float(10 * np.log10(np.mean(np.abs(m.H[k]) ** 2))) if k.sum() > 5 else None
 
 
-# ------------------------------------------------------------------ стык с сабами
+# ------------------------------------------------------------------ blend with the subs
 def parts(f, sub, spk, o):
-    """Саб и колонка после раздела."""
+    """The sub and the speaker after the crossover."""
     return sub * crossover(f, o["fc"], o["lp"], False), spk if o["included"] else spk * crossover(f, o["fc"], o["hp"], True)
 
 
 def loss(S, M):
-    """Сколько теряется на гашении, дБ: 0 — складываются полностью."""
+    """How much is lost to cancellation, dB: 0 means they add up completely."""
     return np.minimum(20 * np.log10((np.abs(S) + np.abs(M)) / (np.abs(S + M) + 1e-12) + 1e-12), 40.0)
 
 
@@ -69,8 +69,8 @@ def _cost(L):
 
 
 def align(f, sub, spk, o, d_max=8.0, d_step=0.01, polarity=True, allpass=True, spk_shift=None):
-    """Перебор: общая задержка сабов, полярность, один all-pass. sub — сумма сабов, spk — {колонка: отклик}.
-    Важна только разница времени между сабами и колонками; задержка колонок нужна, когда опаздывают сами сабы."""
+    """Exhaustive search: common delay of the subs, polarity, one all-pass. sub: the sum of the subs, spk: {speaker: response}.
+    Only the time difference between subs and speakers matters; delaying the speakers is needed when the subs themselves are late."""
     fc = o["fc"]; k = (f >= fc / 2) & (f <= fc * 2); f = f[k]
     if k.sum() < 12 or not spk:
         raise ValueError(t2("замеры не перекрывают область раздела: нужны данные минимум на октаву выше и ниже", "the measurements do not cover the crossover region: at least an octave above and below is needed"))
@@ -78,7 +78,7 @@ def align(f, sub, spk, o, d_max=8.0, d_step=0.01, polarity=True, allpass=True, s
     P = [parts(f, sub[k], H[k] * np.exp(-w * shift.get(n, 0.0) / 1000), o) for n, H in spk.items()]
     st = step_ms(o); lo = -o["max_ms"] if o["spk"] else 0.0; hi = d_max if o["sub_delay"] else 0.0
     T = np.arange(lo, hi + 1e-9, 0.05) if hi > lo else np.zeros(1)
-    E = np.exp(-np.outer(T, w) / 1000)                              # (время, частота)
+    E = np.exp(-np.outer(T, w) / 1000)                              # (time, frequency)
     aps = [None]
     if allpass and o["allpass"]:
         aps += [(round(fc * r, 1), q) for r in (0.5, 0.63, 0.79, 1.0, 1.26, 1.59, 2.0) for q in (0.5, 0.7, 1.0, 1.5, 2.5)]
@@ -94,7 +94,7 @@ def align(f, sub, spk, o, d_max=8.0, d_step=0.01, polarity=True, allpass=True, s
             if best is None or c[i] < best[0]:
                 best = (float(c[i]), float(T[i]), inv, ap)
     _c, tau, inv, ap = best
-    n = min(int(np.ceil(-tau / st - 1e-9)), int(o["max_ms"] / st + 1e-9)) if tau < 0 else 0; ds = n * st; sub_d = max(0.0, tau + ds)         # колонкам — целое число шагов, остаток — сабам
+    n = min(int(np.ceil(-tau / st - 1e-9)), int(o["max_ms"] / st + 1e-9)) if tau < 0 else 0; ds = n * st; sub_d = max(0.0, tau + ds)         # a whole number of steps for the speakers, the remainder for the subs
     if not o["sub_delay"]:
         sub_d = 0.0; ds = round(-tau / st) * st if tau < 0 else 0.0
     sub_d = min(d_max, round(sub_d / d_step) * d_step) if d_step else min(d_max, sub_d)
@@ -107,7 +107,7 @@ def align(f, sub, spk, o, d_max=8.0, d_step=0.01, polarity=True, allpass=True, s
 
 
 def tweak(f, prm):
-    """Поправка сабов относительно колонок (задержка колонок — это опережение сабов)."""
+    """Correction of the subs relative to the speakers (delaying the speakers means advancing the subs)."""
     G = np.exp(-2j * np.pi * f * (prm["delay_ms"] - prm["spk_ms"]) / 1000) * (-1 if prm["invert"] else 1)
     for fr, q in prm["allpass"]:
         b, a = dsp.allpass_coeffs(fr, q, 96000.0); G = G * dsp.resp(b, a, dsp.zgrid(f, 96000.0))
@@ -115,13 +115,13 @@ def tweak(f, prm):
 
 
 def level_gap(f, sub, spk, o):
-    """На сколько сабы громче колонок около раздела, дБ (до фильтров раздела)."""
+    """How much louder the subs are than the speakers around the crossover, dB (before the crossover filters)."""
     k = (f >= o["fc"] / 1.5) & (f <= o["fc"] * 1.5); p = lambda H: 10 * np.log10(np.mean(np.abs(H[k]) ** 2))
     return float(p(sub) - np.mean([p(H) for H in spk.values()]))
 
 
 def apply(params, prm, shared=False):
-    """Добавить общую поправку к параметрам каждого саба. shared — all-pass записать в общие фильтры (на вход): на выходах останется место."""
+    """Add a common correction to the parameters of every sub. shared: put the all-pass into the shared filters (on the input) and save room on the outputs."""
     if shared and prm["allpass"]:
         from .optimizer import common_of, with_common
         c = common_of(params) or dict(allpass=[], peq=[]); params = with_common(params, dict(c, allpass=list(c["allpass"]) + list(prm["allpass"]))); prm = dict(prm, allpass=[])

@@ -1,18 +1,18 @@
-"""Загрузка фильтров в miniDSP через открытую программу minidsp-rs (команда `minidsp`).
+"""Uploading filters to the miniDSP through the open program minidsp-rs (the `minidsp` command).
 
-Как это устроено:
-* Lime Align не работает с USB сам. Он пишет текстовый файл команд minidsp-rs и запускает
-  один исполняемый файл, путь к которому вы указали в настройках, с аргументом `-f <файл>`.
-  Без командной оболочки (shell), без сети. Файл команд можно посмотреть заранее
-  (кнопка «Показать команды») — там только числа и номера выходов.
-* Пишется только выбранный пресет: каждая пачка команд начинается с `config <пресет>`.
-  Остальные пресеты не трогаются. Входы — только если включён общий PEQ, и только их фильтры.
-* Перед первой загрузкой сохраните конфигурацию в программе miniDSP (файл .xml):
-  minidsp-rs не умеет делать полную резервную копию.
-* Официальная программа miniDSP должна быть закрыта — устройство не может работать
-  с двумя программами сразу. Её экран не покажет изменения, сделанные minidsp-rs.
+How it works:
+* Lime Align does not work with USB itself. It writes a text file with minidsp-rs commands and starts
+  one executable, whose path you gave in the settings, with the argument `-f <file>`.
+  No command shell, no network. The command file can be looked at in advance
+  (the Show commands button): it holds only numbers and output numbers.
+* Only the chosen preset is written: every batch of commands starts with `config <preset>`.
+  Other presets are not touched. Inputs only if the shared PEQ is on, and only their filters.
+* Before the first upload save the configuration in the miniDSP app (an .xml file):
+  minidsp-rs cannot make a full backup.
+* The official miniDSP app must be closed, because the device cannot work
+  with two programs at once. Its screen will not show changes made by minidsp-rs.
 
-Документация minidsp-rs: https://minidsp-rs.pages.dev/cli (ссылка для вас; программа её не открывает).
+minidsp-rs documentation: https://minidsp-rs.pages.dev/cli (a link for you; the program does not open it).
 """
 from __future__ import annotations
 
@@ -28,9 +28,9 @@ from . import dsp
 from .export import biquads, minidsp_text
 from .optimizer import common_of, fold, sub_filter
 
-PEQ_SLOTS = 10       # PEQ на выход у 2x4 HD
-XOVER_SLOTS = 4      # биквадов в группе кроссовера
-FS_DEVICE = 96000    # 2x4 HD; для других устройств частота задаётся в настройках
+PEQ_SLOTS = 10       # PEQ slots per output of a 2x4 HD
+XOVER_SLOTS = 4      # biquads in a crossover group
+FS_DEVICE = 96000    # 2x4 HD; for other devices the rate is set in the settings
 FS_LIST = (44100, 48000, 88200, 96000, 176400, 192000)
 
 
@@ -49,7 +49,7 @@ def hp_text(cons, fs=FS_DEVICE):
     secs = dsp.hp_sections(cons.subsonic_hz, cons.subsonic_kind, fs) if cons.subsonic_hz else []
     if len(secs) > XOVER_SLOTS:
         raise MiniDSPError("сабсоник не помещается в кроссовер")
-    # всегда четыре биквада: на недостающий minidsp-rs отвечает очисткой всей группы и стирает уже записанные
+    # always four biquads: if one is missing, minidsp-rs clears the whole group and erases those already written
     secs = list(secs) + [(np.array([1.0, 0, 0]), np.array([1.0, 0, 0]))] * (XOVER_SLOTS - len(secs))
     lines = []
     for i, (b, a) in enumerate(secs, 1):
@@ -61,11 +61,11 @@ def hp_text(cons, fs=FS_DEVICE):
 
 
 def build_commands(preset: int, items, folder, write_subsonic=True, mute_others=None, routing=None, fs=FS_DEVICE, shared=None):
-    """items: список (выход с 0, параметры, ограничения). Возвращает строки файла команд."""
+    """items: a list of (output from 0, parameters, limits). Returns the lines of the command file."""
     if not 1 <= int(preset) <= 4:
         raise MiniDSPError("пресет должен быть от 1 до 4")
     lines = ["# Lime Align -> minidsp-rs", f"config {int(preset) - 1}"]
-    if shared is None:                          # входы трогать нельзя: общее раскладываем по выходам
+    if shared is None:                          # the inputs must not be touched: spread the shared part over the outputs
         items = [(o, *fold([p]), c) for o, p, c in items]
     else:
         com = common_of([p for _o, p, _c in items]) or dict(allpass=[], peq=[]); n = len(biquads(com, fs))
@@ -75,7 +75,7 @@ def build_commands(preset: int, items, folder, write_subsonic=True, mute_others=
             f = os.path.join(folder, "input_shared.txt")
             with open(f, "w", encoding="utf-8") as fh:
                 fh.write(minidsp_text(com, fs))
-        for i in _inputs(shared):               # одинаково на все входы сабов, иначе они разойдутся
+        for i in _inputs(shared):               # the same on all inputs of the subs, otherwise they would drift apart
             lines.append(f'input {i} peq all import "{f}"' if n else f"input {i} peq all clear")
     for out, p, c in items:
         out = int(out)
@@ -106,7 +106,7 @@ def build_commands(preset: int, items, folder, write_subsonic=True, mute_others=
             lines.append(f'output {out} crossover 0 all import "{hf}"')
         lines.append(f"output {out} mute off")
     if routing:
-        # маршрутизация: на какие входы miniDSP смотрит выход саба (input N routing OUT enable on/off)
+        # routing: which miniDSP inputs feed the output of a sub (input N routing OUT enable on/off)
         for out, inputs in routing.items():
             out = int(out)
             if not 0 <= out <= 3 or not inputs or any(i not in (0, 1) for i in inputs):
@@ -133,8 +133,8 @@ def _gain(g):
 
 
 def build_clear(preset: int, gains: dict, shared=None):
-    """Выходы сабов в нейтраль: PEQ, кроссовер (в нём и сабсоник), задержка, инверсия, FIR, компрессор.
-    gains: выход (с 0) -> какой gain записать; None — не трогать тот, что стоит. Входы, роутинг и остальные выходы не трогаются."""
+    """Sub outputs to neutral: PEQ, crossover (the subsonic is in it too), delay, inversion, FIR, compressor.
+    gains: output (from 0) -> the gain to write; None: keep the one that is set. Inputs, routing and the other outputs are not touched."""
     if not 1 <= int(preset) <= 4:
         raise MiniDSPError("пресет должен быть от 1 до 4")
     lines = ["# Lime Align -> minidsp-rs", f"config {int(preset) - 1}"]
@@ -147,7 +147,7 @@ def build_clear(preset: int, gains: dict, shared=None):
 
 
 def _env():
-    """Собранная программа подставляет свои библиотеки через LD_LIBRARY_PATH. Чужой программе они ни к чему."""
+    """A built program substitutes its own libraries through LD_LIBRARY_PATH. Another program has no use for them."""
     e = dict(os.environ)
     if getattr(sys, "frozen", False) and "LD_LIBRARY_PATH" in e:
         old = e.pop("LD_LIBRARY_PATH_ORIG", None)
@@ -177,9 +177,9 @@ class MiniDSPCli:
         return a + extra
 
     def _run(self, extra, attempts=2):
-        """Запуск minidsp-rs. Сбой связи по USB (например, «hidapi error: WriteFile») бывает разовым,
-        поэтому команда молча повторяется ещё раз через секунду. Пачка команд целиком повторяется
-        безопасно: она задаёт значения, а не прибавляет их."""
+        """Runs minidsp-rs. A USB failure (for example "hidapi error: WriteFile") can be a one-off,
+        so the command is silently repeated after a second. Repeating a whole batch of commands
+        is safe: it sets values and does not add to them."""
         self.check_exe()
         args = self._args(extra)
         last = None
@@ -226,7 +226,7 @@ class MiniDSPCli:
         return self.run_batch(build_clear(preset, gains, shared))
 
     def gains(self, preset, gains):
-        """Только gain на выходах, остальное не трогается."""
+        """Only the gain at the outputs, the rest is not touched."""
         return self.run_batch([f"config {int(preset) - 1}"] + [f"output {int(o)} gain -- {_gain(g)}" for o, g in gains.items()])
 
     def mute(self, preset, outputs_on, outputs_off):
@@ -237,16 +237,16 @@ class MiniDSPCli:
 
 
 def preview(preset, items, write_subsonic=True, routing=None, fs=FS_DEVICE, shared=None):
-    """Текст команд без запуска (файлы фильтров пишутся во временную папку и сразу удаляются)."""
+    """Text of the commands without running them (filter files are written to a temporary folder and deleted at once)."""
     with tempfile.TemporaryDirectory(prefix="limealign_") as d:
         lines = build_commands(preset, items, d, write_subsonic, routing=routing, fs=fs, shared=shared)
     return "\n".join(lines)
 
 
-# ---------------------------------------------------------------- симулятор
+# ---------------------------------------------------------------- simulator
 class SimMiniDSP:
-    """«miniDSP в компьютере» для проверки: хранит загруженное и применяет к сигналу.
-    hidden — скрытые отличия реального тракта (для теста фидбэка): выход -> dict(delay_ms, gain_db, invert)."""
+    """"A miniDSP inside the computer" for testing: keeps what was uploaded and applies it to the signal.
+    hidden: hidden differences of a real path (to test feedback): output -> dict(delay_ms, gain_db, invert)."""
 
     def __init__(self, n_out=4, hidden=None):
         from .optimizer import identity_params, SubConstraint

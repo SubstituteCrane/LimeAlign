@@ -1,20 +1,20 @@
-"""Советчик: читает замеры, настройки и результат и подсказывает по правилам, что сделать дальше.
+"""Advisor: reads the measurements, settings and result and suggests by rules what to do next.
 
-Это не нейросеть: каждый совет следует из конкретных чисел проекта, сети не нужно.
-Совет может содержать действие — функцию, которая меняет настройки проекта. Она вызывается только
-по кнопке «Применить». В miniDSP советчик ничего не пишет.
+This is not a neural network: every piece of advice follows from numbers of the project, no network needed.
+Advice may carry an action, a function that changes the project settings. It is called only
+when the button is pressed. The advisor writes nothing to the miniDSP.
 """
 from __future__ import annotations
 
 import numpy as np
 
-from . import device, dsp, gainmatch, profile
+from . import decay, device, dsp, gainmatch, impulse, profile
 from . import optimizer as O
 from .i18n import t2
 
 
 def _item(level, title, text, label=None, action=None, go=None):
-    """action — функция, меняющая проект; go — вкладка, которую откроет кнопка (сама ничего не меняет)."""
+    """action: a function that changes the project; go: the page the button opens (it changes nothing by itself)."""
     return dict(level=level, title=title, text=text, label=label, action=action, go=go)
 
 
@@ -23,7 +23,7 @@ def _open_levels():
 
 
 def _levels(p):
-    """Советы про общий уровень сабов."""
+    """Advice about the common level of the subs."""
     out = []
     if len(p.subs) < 2:
         return out
@@ -63,6 +63,39 @@ def _levels(p):
     return out
 
 
+def _after(p, s, scn, cons, mp, mlp):
+    """Advice about the computed scenario that comes from its measurements in time and from its reliability."""
+    out = []; m = scn.get("metrics") or {}; near = m.get("near")
+    if near and (near[0] - m["flat"] > 0.6 or near[1] - m["flat"] > 1.0):
+        out.append(_item("warn", t2("Результат держится на мелочах", "The result hangs on small details"),
+                         t2(f"Стоит сдвинуть микрофон на 5–10 см, и ровность станет {near[0]:.1f} дБ вместо {m['flat']:.1f}. Ограничьте Q сверху: широкие фильтры надёжнее.",
+                            f"Move the microphone by 5–10 cm and the flatness becomes {near[0]:.1f} dB instead of {m['flat']:.1f}. Lower the upper limit of Q: wide filters are more reliable."),
+                         t2("Q не выше 4 у всех сабов", "Q up to 4 for all subs"), lambda q: [setattr(c, "peq_q_max", max(c.peq_q_min, min(4.0, c.peq_q_max))) for c in q.constraints.values()]))
+    if any(x["allpass"] for x in scn["params"]) and not s.use_time and len(p.subs) > 1:
+        try:
+            f, u = decay.uniform([mp[(mlp, x["id"])] for x in p.subs]); B = [O.predict([a], None, [c], f, with_hp=False) for a, c in zip(u, cons)]; H = [O.predict([a], [q], [c], f) for a, q, c in zip(u, scn["params"], cons)]
+            w0, w1 = impulse.width(f, sum(B)) * 1000, impulse.width(f, sum(H)) * 1000
+            if w1 > w0 * 1.25 and w1 > w0 + 6:
+                out.append(_item("info", t2("Бас растянулся во времени", "The bass got longer in time"),
+                                 t2(f"После фильтров удар длится примерно {w1:.0f} мс вместо {w0:.0f}. Обычно это all-pass. Включите «Не растягивать во времени», пересчитайте и сравните на «Анализ» → «Импульс».",
+                                    f"With the filters a hit lasts about {w1:.0f} ms instead of {w0:.0f}. Usually an all-pass does this. Turn on Do not smear in time, run again and compare on Analysis → Impulse."),
+                                 t2("Включить", "Turn it on"), lambda q: setattr(q.settings, "use_time", True)))
+        except (ValueError, KeyError):
+            pass
+    if len(p.subs) > 1 and m.get("stsv", 0) > 3 and not (p.places and p.places["meas"]):
+        out.append(_item("info", t2(f"Места звучат по-разному: разброс {m['stsv']:.1f} дБ", f"The seats sound different: a spread of {m['stsv']:.1f} dB"),
+                         t2("Фильтры здесь помогают мало, перестановка сабов обычно даёт больше. Замерьте саб на нескольких возможных местах, и программа сравнит сочетания.", "Filters help little here; moving the subs usually gives more. Measure a sub at several possible places and the program compares the combinations."),
+                         label=t2("Подобрать места", "Find the places"), go="places"))
+    return out
+
+
+def _seats(p):
+    """Seats that are switched off by their importance."""
+    off = [q["name"] for q in p.positions if float(q.get("weight", 1.0)) <= 0]
+    return [_item("info", t2("Не все места учитываются", "Not all seats are taken into account"), t2(f"У точек {', '.join(off)} важность 0: расчёт их не видит.", f"Positions {', '.join(off)} have importance 0: the run does not see them."),
+                  t2("Вернуть важность 1", "Set the importance to 1"), lambda q: [x.pop("weight", None) for x in q.positions if float(x.get("weight", 1.0)) <= 0])] if off else []
+
+
 def advise(p) -> list[dict]:
     out = []
     s = p.settings
@@ -93,7 +126,7 @@ def advise(p) -> list[dict]:
         out.append(_item("info", "Замерена только одна точка",
                          "Разброс между местами (STSV) по одной точке не считается. Добавьте хотя бы ещё одну рядом с главным местом."))
 
-    out += _levels(p)
+    out += _levels(p) + _seats(p)
     parts = [mp[(mlp, x["id"])] for x in p.subs]
     cons = p.cons_list()
     a = max(s.f_lo, max(m.freq[0] for m in parts)); b = min(s.f_hi, min(m.freq[-1] for m in parts))
@@ -104,7 +137,7 @@ def advise(p) -> list[dict]:
     T = O.target_curve(f, s)
     ref = float(np.median(raw - T))
 
-    # --- края диапазона, где сабы уже не играют
+    # --- edges of the range where the subs no longer play
     ok = np.flatnonzero(raw - T >= ref - 10)
     hi_ok, lo_ok = float(f[ok[-1]]), float(f[ok[0]])
     if hi_ok < b / 1.06:
@@ -119,7 +152,7 @@ def advise(p) -> list[dict]:
                          f"Ниже {lo_ok:.0f} Гц уровень на 10 дБ ниже остального. Вытянуть его нельзя, только перегрузить сабы.",
                          f"Поставить {v:g} Гц", lambda q, v=v: setattr(q.settings, "f_lo", v)))
 
-    # --- целевой уровень
+    # --- target level
     cur = float(np.mean(raw - T))
     if s.use_level and (s.level_db > cur + s.level_boost_max + 1 or s.level_db < cur - 15):
         v = float(round(cur - 3))
@@ -129,7 +162,7 @@ def advise(p) -> list[dict]:
                          "поэтому разумно поставить чуть ниже текущего уровня.",
                          f"Поставить {v:g} дБ", lambda q, v=v: setattr(q.settings, "level_db", v)))
 
-    # --- порт
+    # --- port
     for x in p.subs:
         r = p.profiles.get(x["id"]) if p.profiles else None
         c = p.constraints[x["id"]]
@@ -160,7 +193,7 @@ def advise(p) -> list[dict]:
     if len(scn["params"]) != len(p.subs):
         return out
 
-    # --- результат: упёрлись в пределы?
+    # --- result: did we hit the limits?
     for x, prm, c in zip(p.subs, scn["params"], cons):
         raw_c = p.constraints[x["id"]]
         if s.use_delay and c.delay_max > 0 and prm["delay_ms"] >= 0.97 * c.delay_max:
@@ -179,7 +212,7 @@ def advise(p) -> list[dict]:
                              "Пики выше, чем разрешено срезать одним фильтром. Срезать безопасно, предел можно увеличить.",
                              "Разрешить до 15 дБ", lambda q, sid=x["id"]: setattr(q.constraints[sid], "max_cut", 15.0)))
 
-    # --- самый глубокий провал после расчёта
+    # --- the deepest dip after the run
     def after(pid):
         ms = [mp[(pid, x["id"])] for x in p.subs]
         H = [O.predict([m], [q], [c], f) for m, q, c in zip(ms, scn["params"], cons)]
@@ -210,10 +243,11 @@ def advise(p) -> list[dict]:
         out.append(_item("info", f"Сабы теряют {eff:.1f} дБ на гашении",
                          "В среднем по точкам они заметно мешают друг другу. Поднимите вес «Гашение сабов» и пересчитайте.",
                          "Поставить вес 1", lambda q: setattr(q.settings, "w_eff", 1.0)))
-    if s.generations * s.restarts > 1500:
+    out += _after(p, s, scn, cons, mp, mlp)
+    if s.generations * s.restarts > 1000:
         out.append(_item("info", f"Очень долгий поиск: {s.generations * s.restarts} поколений",
-                         "Обычно почти весь результат появляется за первые сотни поколений. Начните с 600, а долгий поиск оставьте на финал.",
-                         "Поставить 600", lambda q: (setattr(q.settings, "generations", 600), setattr(q.settings, "restarts", 1))))
+                         t2("После поиска идёт точная доводка, поэтому много поколений почти ничего не дают. Хватает 150, а чтобы выжать больше, лучше прибавить перезапусков.", "Fine tuning follows the search, so many generations give almost nothing. 150 is enough; to squeeze out more, raise the restarts instead."),
+                         t2("Поставить 150 и 3 перезапуска", "Set 150 and 3 restarts"), lambda q: (setattr(q.settings, "generations", 150), setattr(q.settings, "restarts", 3))))
     if scn.get("mode") != "feedback":
         where = "введите настройки в ваш эквалайзер" if dev else "загрузите фильтры через «Фидбэк EQ» или из файлов"
         out.append(_item("todo", "Проверьте результат замером",

@@ -1,11 +1,11 @@
-"""Приведение сабов к общему уровню.
+"""Bringing the subs to a common level.
 
-Уровень саба — средняя энергия в полосе (по умолчанию 40–80 Гц: выше настройки порта, ниже раздела).
-В ближнем поле микрофон слышит только диффузор, комната не участвует. Больший диффузор при том же уровне
-вблизи громче издалека: поправка 20·lg(диаметр) (Кил). На главном месте всё это уже учтено, но участвует и комната.
+The level of a sub is its mean energy in a band (40–80 Hz by default: above the port tuning, below the crossover).
+In the near field the microphone hears only the cone and the room takes no part. At the same level close up
+a larger cone is louder from afar: the correction is 20·lg(diameter) (Keele). At the main seat all this is already included, but so is the room.
 
-Выравнивание хранится в проекте отдельно (project.trim, дБ на выходе DSP) и прибавляется к gain сценариев
-при загрузке и экспорте: расчёт о нём не знает, потому что замеры уже сделаны с ним."""
+The matching is stored in the project separately (project.trim, dB at the DSP output) and is added to the gain of the scenarios
+during upload and export: the run does not know about it, because the measurements were already made with it."""
 from __future__ import annotations
 
 import numpy as np
@@ -13,11 +13,11 @@ import numpy as np
 from . import device, dsp
 
 BAND = (40.0, 80.0)
-GAIN_MAX = 6.0          # выше программа не пишет в miniDSP
+GAIN_MAX = 6.0          # the program does not write more than this to the miniDSP
 
 
 def level(f, H, band=BAND):
-    """Средний уровень в полосе, дБ; None, если замер её не покрывает."""
+    """Mean level in the band, dB; None if the measurement does not cover it."""
     a, b = max(band[0], float(f[0])), min(band[1], float(f[-1]))
     if b < a * 1.25:
         return None
@@ -26,12 +26,12 @@ def level(f, H, band=BAND):
 
 
 def base_of(p, m, sid):
-    """Какое выравнивание стояло на выходе, когда делали замер."""
+    """Which matching was set at the output when the measurement was made."""
     return float(m.meta.get("trim", p.trim.get(sid, 0.0)))
 
 
 def from_project(p, mode, band=BAND):
-    """Уровни по уже имеющимся замерам: саб -> дБ (приведено к нулевому gain на выходе)."""
+    """Levels from the measurements already there: sub -> dB (reduced to zero gain at the output)."""
     out = {}
     for s in p.subs:
         sid = s["id"]
@@ -44,8 +44,8 @@ def from_project(p, mode, band=BAND):
 
 
 def variants(p, levels, mode):
-    """(поправленные уровни, {'cut': …, 'boost': …}) или (уровни, None), если замерены не все сабы.
-    cut — громкие убавить до самого тихого; boost — тихие прибавить до самого громкого."""
+    """(corrected levels, {'cut': …, 'boost': …}) or (levels, None) if not all subs are measured.
+    cut: turn the loud ones down to the quietest; boost: turn the quiet ones up to the loudest."""
     lv = dict(levels)
     cones = {s["id"]: float(s.get("cone_in") or 0) for s in p.subs}
     if mode == "near" and all(cones.values()):
@@ -60,7 +60,7 @@ def variants(p, levels, mode):
 
 
 def shift_measurements(p):
-    """Пересчитать отдельные замеры сабов на действующее выравнивание (это просто сдвиг по уровню)."""
+    """Recompute the separate sub measurements for the current matching (it is only a level shift)."""
     n = 0
     for m in p.measurements:
         if m.source and m.source.startswith("sub:"):
@@ -74,22 +74,22 @@ def shift_measurements(p):
 
 
 def drop_sums(p):
-    """Общие замеры сдвинуть нельзя: сабы изменились по-разному."""
+    """Common measurements cannot be shifted: the subs changed by different amounts."""
     for m in p.measurements:
         if m.source == "sum" and m.meta.get("trims", {}) != p.trim:
             m.excluded = True
 
 
 def stale(p):
-    """Замеры сабов, сделанные при другом выравнивании."""
+    """Sub measurements made with a different matching."""
     return [m for m in p.measurements if not m.excluded and m.source and m.source.startswith("sub:")
             and abs(base_of(p, m, m.source.split(":", 1)[1]) - p.trim.get(m.source.split(":", 1)[1], 0.0)) > 0.05]
 
 
 def commit(p, gains, mode, in_dsp=True, shift=True):
-    """Запомнить выравнивание. in_dsp=False — уровни изменены ручками сабов: прибавлять при загрузке нечего."""
+    """Remember the matching. in_dsp=False: the levels were changed with the subs' own knobs, so there is nothing to add during upload."""
     subs = [m for m in p.measurements if m.source and m.source.startswith("sub:")]
-    for m in subs:                              # зафиксировать, при каком уровне сделан каждый замер
+    for m in subs:                              # record the level at which every measurement was made
         m.meta.setdefault("trim", p.trim.get(m.source.split(":", 1)[1], 0.0))
     for m in p.measurements:
         if m.source == "sum":

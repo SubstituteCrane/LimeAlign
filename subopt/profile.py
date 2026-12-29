@@ -1,4 +1,4 @@
-"""Профиль саба по замерам в ближнем поле: частота настройки порта и рекомендации."""
+"""Sub profile from near-field measurements: port tuning frequency and recommendations."""
 from __future__ import annotations
 
 import numpy as np
@@ -7,7 +7,7 @@ from . import dsp
 
 
 def analyze(cone=None, port=None, f_lo=12.0, f_hi=70.0) -> dict:
-    """cone/port — Measurement или None. Fb: провал у диффузора (или пик у порта)."""
+    """cone/port: Measurement or None. Fb: the dip at the cone (or the peak at the port)."""
     out = {"fb": None, "method": None}
     if cone is not None:
         f = dsp.log_grid(max(f_lo, cone.freq[0]), min(f_hi, cone.freq[-1]), 96)
@@ -29,8 +29,8 @@ def analyze(cone=None, port=None, f_lo=12.0, f_hi=70.0) -> dict:
 
 
 def cone_fit(cone, f_lo=11.0, f_hi=140.0) -> dict | None:
-    """Закрытый ящик у диффузора — это фильтр верхних частот второго порядка: (f0, Q0) по форме спада.
-    → dict(f0, q0, rms, slope): rms — насколько форма похожа, дБ; slope — крутизна спада внизу, дБ/окт."""
+    """A sealed box at the cone is a second-order high-pass filter: (f0, Q0) from the shape of the roll-off.
+    → dict(f0, q0, rms, slope): rms is how close the shape is, dB; slope is the steepness at the bottom, dB/oct."""
     if cone is None:
         return None
     f = dsp.log_grid(max(f_lo, cone.freq[0]), min(f_hi, cone.freq[-1]), 24)
@@ -43,7 +43,7 @@ def cone_fit(cone, f_lo=11.0, f_hi=140.0) -> dict | None:
 
 
 def box_kind(cone) -> str | None:
-    """На что похож корпус по замеру у диффузора: 'ported', 'sealed', 'steep' (крутой спад: встроенный фильтр) или None — не понять."""
+    """What the box looks like from the measurement at the cone: 'ported', 'sealed', 'steep' (steep roll-off: a built-in filter) or None if unclear."""
     if cone is None:
         return None
     if analyze(cone).get("fb"):

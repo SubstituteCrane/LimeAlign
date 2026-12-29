@@ -1,4 +1,4 @@
-"""Проект: сабы, точки, замеры, ограничения, сценарии, история. Хранится одним файлом .subopt (gzip + JSON)."""
+"""Project: subs, positions, measurements, limits, scenarios, history. Stored in one .limealign file (gzip + JSON)."""
 from __future__ import annotations
 
 import copy
@@ -7,6 +7,7 @@ import json
 import time
 from dataclasses import asdict, fields, replace
 
+from . import places
 from .rew_io import Measurement, load_measurement
 from .naming import recognize, DEFAULT_TEMPLATE
 from .optimizer import SubConstraint, OptSettings, lt_gain
@@ -32,12 +33,13 @@ class Project:
         self.selected = None
         self.profiles = {}             # sub_id -> dict
         self.history = []              # dict(time, label, data)
-        self.trim = {}                 # sub_id -> дБ: выравнивание уровней на выходе DSP, прибавляется при загрузке
-        self.matched = None            # как выравнивали: dict(mode, gains, in_dsp)
+        self.trim = {}                 # sub_id -> dB: level matching at the DSP output, added during upload
+        self.matched = None            # how the levels were matched: dict(mode, gains, in_dsp)
         self._n = 0
-        self.mlp_user = False          # MLP выбран пользователем вручную
+        self.places = None             # trial places for the subs, see places.py; None when not used
+        self.mlp_user = False          # the user chose the main seat by hand
 
-    # ---------- справочники ----------
+    # ---------- reference lists ----------
     def sub(self, sid):
         return next((s for s in self.subs if s["id"] == sid), None)
 
@@ -55,6 +57,8 @@ class Project:
             p["mlp"] = p["id"] == pid
             if p["mlp"]:
                 p.pop("extra", None)
+                if float(p.get("weight", 1.0)) <= 0:        # the main seat always counts
+                    p.pop("weight")
 
     def add_sub(self, name=None):
         k = 1
@@ -103,14 +107,14 @@ class Project:
             elif m.pos == b:
                 m.pos = a
 
-    # ---------- замеры ----------
+    # ---------- measurements ----------
     def add_files(self, paths):
         added, errors = [], []
         for p in paths:
             self._n += 1
             try:
                 m = load_measurement(p, f"m{self._n}")
-            except Exception as e:      # noqa: BLE001 — показать пользователю причину
+            except Exception as e:      # noqa: BLE001 — show the reason to the user
                 errors.append(f"{p}: {e}")
                 continue
             self.measurements.append(m); added.append(m)
@@ -134,10 +138,12 @@ class Project:
                      if not m.excluded and m.pos == pid and m.source == source), None)
 
     def opt_inputs(self):
-        """Точки, где есть замеры всех сабов, и словарь (точка, саб) -> замер. Дополнительные точки карты — только при расчёте зоны."""
+        """Positions where all subs are measured, and a dictionary (position, sub) -> measurement. Extra positions of the map only when the zone is optimized."""
         mp, pids = {}, []
         for p in self.positions:
             if p.get("extra") and not p.get("mlp") and not self.settings.use_zone:
+                continue
+            if not p.get("mlp") and float(p.get("weight", 1.0)) <= 0:          # importance 0: the seat is ignored
                 continue
             row = {s["id"]: self.find(p["id"], f"sub:{s['id']}") for s in self.subs}
             if all(row.values()):
@@ -146,25 +152,29 @@ class Project:
                     mp[(p["id"], sid)] = m
         return pids, mp
 
+    def pos_weights(self):
+        """Importance of each seat; 1 unless the user changed it."""
+        return {p["id"]: float(p.get("weight", 1.0)) for p in self.positions}
+
     def cons_list(self):
-        """Действующие ограничения по порядку сабов: для Generic EQ — урезанные до возможностей устройства."""
+        """Current limits in the order of the subs: for a Generic EQ cut down to what the device can do."""
         from . import device
         cons = [self.constraints[s["id"]] for s in self.subs]
-        cons = [c if s.get("sealed") or not c.lt else replace(c, lt=None) for s, c in zip(self.subs, cons)]     # LT — только закрытому ящику
+        cons = [c if s.get("sealed") or not c.lt else replace(c, lt=None) for s, c in zip(self.subs, cons)]     # the Linkwitz transform is only for a sealed box
         dev = device.active(self.settings)
         return [device.limit(c, dev, self.settings) for c in cons] if dev else cons
 
     def with_trim(self, params):
-        """Параметры для записи в DSP: gain сценария + выравнивание уровней сабов − запас под Linkwitz transform (один на всех)."""
+        """Parameters to write to the DSP: scenario gain + level matching − headroom for the Linkwitz transform (one for all)."""
         h = self.room()
         return [dict(q, trim=self.trim.get(s["id"], 0.0), gain_db=round(float(q.get("gain_db", 0.0)) + self.trim.get(s["id"], 0.0) - h, 2))
                 for s, q in zip(self.subs, params)]
 
     def room(self):
-        """На сколько опустить все сабы, чтобы подъём Linkwitz transform не упёрся в цифровой предел."""
+        """How much to lower all subs so that the boost of the Linkwitz transform does not hit the digital limit."""
         return round(max([lt_gain(c) for c in self.cons_list()] or [0.0]), 1) if self.settings.room_db else 0.0
 
-    # ---------- сохранение ----------
+    # ---------- saving ----------
     def to_dict(self, with_history=True):
         d = dict(format=FORMAT, version=VERSION, name=self.name, subs=self.subs, positions=self.positions,
                  measurements=[m.to_dict() for m in self.measurements],
@@ -172,6 +182,8 @@ class Project:
                  settings=asdict(self.settings), template=self.template,
                  scenarios=self.scenarios, selected=self.selected, profiles=self.profiles, n=self._n, mlp_user=self.mlp_user,
                  trim=self.trim, matched=self.matched)
+        if self.places:
+            d["places"] = places.to_dict(self.places)
         if with_history:
             d["history"] = self.history
         return d
@@ -190,7 +202,7 @@ class Project:
         p.scenarios = d.get("scenarios", []); p.selected = d.get("selected")
         p.profiles = d.get("profiles", {}); p.history = d.get("history", []); p._n = d.get("n", len(p.measurements))
         p.mlp_user = d.get("mlp_user", False)
-        p.trim = d.get("trim") or {}; p.matched = d.get("matched")
+        p.trim = d.get("trim") or {}; p.matched = d.get("matched"); p.places = places.from_dict(d.get("places"))
         for sc in p.scenarios:
             for prm in sc["params"]:
                 prm["allpass"] = [tuple(x) for x in prm["allpass"]]
@@ -209,7 +221,7 @@ class Project:
         with gzip.open(path, "rb") as fh:
             return Project.from_dict(json.loads(fh.read().decode("utf-8")))
 
-    # ---------- шаблон настроек (без замеров) ----------
+    # ---------- settings template (without measurements) ----------
     def to_template(self, hardware=None) -> dict:
         return dict(format="limealign-template", version=1, subs=copy.deepcopy(self.subs),
                     positions=[dict(id=p["id"], name=p["name"], mlp=p.get("mlp", False)) for p in self.positions],
@@ -217,8 +229,8 @@ class Project:
                     settings=asdict(self.settings), template=self.template, hardware=hardware)
 
     def apply_template(self, d: dict):
-        """Применить шаблон: сабы (имена, выходы, входы miniDSP), точки, ограничения, настройки.
-        Замеры проекта не трогаются; сабы и точки, на которые ссылаются замеры, не удаляются."""
+        """Apply a template: subs (names, outputs, miniDSP inputs), positions, limits, settings.
+        Measurements of the project are not touched; subs and positions they refer to are not deleted."""
         if d.get("format") not in ("limealign-template", "sublime-template"):
             raise ValueError("это не файл шаблона Lime Align")
         for i, sd in enumerate(d.get("subs", [])):
@@ -245,14 +257,14 @@ class Project:
         self.template = d.get("template", self.template)
         return d.get("hardware")
 
-    # ---------- история ----------
+    # ---------- history ----------
     def snapshot(self, label):
-        self.history.append(dict(time=time.strftime("%d.%m %H:%M"), label=label,
-                                 data=copy.deepcopy(self.to_dict(with_history=False))))
+        d = self.to_dict(with_history=False); d.pop("places", None)       # trial places are large and do not belong to a version
+        self.history.append(dict(time=time.strftime("%d.%m %H:%M"), label=label, data=copy.deepcopy(d)))
         self.history = self.history[-HISTORY_LIMIT:]
 
     def restore(self, idx) -> "Project":
         h = self.history[idx]
         p = Project.from_dict(h["data"])
-        p.history = self.history
+        p.history = self.history; p.places = self.places
         return p

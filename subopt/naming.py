@@ -1,4 +1,4 @@
-"""Распознавание имён файлов: точка прослушивания и источник (саб, сумма, ближнее поле)."""
+"""Recognition of file names: the listening position and the source (sub, sum, near field)."""
 from __future__ import annotations
 
 import re
@@ -15,7 +15,7 @@ DEFAULT_TEMPLATE = "POS{p}-SUB{s}"
 
 
 def template_to_regex(template: str) -> re.Pattern:
-    """'POS{p}-SUB{s}' -> регулярное выражение. {p} — номер точки, {s} — номер саба."""
+    """'POS{p}-SUB{s}' -> a regular expression. {p} is the number of the position, {s} the number of the sub."""
     out = ""
     i = 0
     while i < len(template):
@@ -37,7 +37,7 @@ GENERIC = [
 
 
 def recognize(filename: str, template: str, sub_ids: list[str], sub_names: list[str]) -> dict:
-    """Возвращает {'p': номер точки или None, 'source': ..., 'confidence': 'high'|'medium'|'none'}."""
+    """Returns {'p': number of the position or None, 'source': ..., 'confidence': 'high'|'medium'|'none'}."""
     stem = filename.rsplit(".", 1)[0]
     low = stem.lower()
     res = {"p": None, "source": None, "confidence": "none", "mlp": any(w in low for w in MLP_WORDS)}
@@ -60,7 +60,7 @@ def recognize(filename: str, template: str, sub_ids: list[str], sub_names: list[
         if gd.get("s"):
             sub_idx = int(gd["s"]) - 1
 
-    # саб по имени ("svs", "yamaha")
+    # a sub by its name ("svs", "yamaha")
     if sub_idx is None:
         for i, name in enumerate(sub_names):
             key = name.split()[0].lower() if name.strip() else ""
@@ -88,7 +88,7 @@ def recognize(filename: str, template: str, sub_ids: list[str], sub_names: list[
         res["source"] = "verify"
     elif sid:
         res["source"] = f"sub:{sid}"
-    if not res["source"]:                       # колонка: отдельное слово L, left, левая…
+    if not res["source"]:                       # a speaker: a separate word such as L or left, in English or Russian
         for k, w in SPEAKER.items():
             if re.search(rf"(?:^|[^a-zа-яё0-9])(?:{w})(?:$|[^a-zа-яё0-9])", low):
                 res["source"] = f"spk:{k}"; conf = "medium"

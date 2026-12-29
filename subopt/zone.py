@@ -1,14 +1,14 @@
-"""Карта зоны: звук между точками замера.
+"""Zone map: the sound between the measured positions.
 
-Обычное сглаживание уровней между точками врёт возле провалов. Здесь восстанавливается сама волна: давление с фазой
-складывается из плоских волн нужной длины (ядро sin(kr)/kr), поэтому между точками получается то, что физически возможно.
-Работает, пока точки стоят чаще, чем примерно треть длины волны, и только рядом с ними."""
+Plain smoothing of levels between positions lies near dips. Here the wave itself is restored: the pressure with its phase
+is made up of plane waves of the right length (the kernel sin(kr)/kr), so between the positions we get what is physically possible.
+It works while the positions are closer than about a third of the wavelength, and only near them."""
 from __future__ import annotations
 
 import numpy as np
 
 C = 343.0
-REACH = 30.0            # см: дальше от точек программа ничего не утверждает
+REACH = 30.0            # cm: farther from the positions the program claims nothing
 
 
 def _kern(r, k):
@@ -16,7 +16,7 @@ def _kern(r, k):
 
 
 def field(xy, P, f, q, lam=1e-3):
-    """xy — точки, см (n, 2); P — давление (n, F); f — частоты; q — где узнать, см (m, 2). → (m, F)."""
+    """xy: positions, cm (n, 2); P: pressure (n, F); f: frequencies; q: where to find it, cm (m, 2). → (m, F)."""
     xy, q = np.asarray(xy, float) / 100, np.asarray(q, float) / 100
     d = np.linalg.norm(xy[:, None] - xy[None], axis=-1); e = np.linalg.norm(q[:, None] - xy[None], axis=-1); out = np.empty((len(q), len(f)), complex)
     for i, fi in enumerate(f):
@@ -25,7 +25,7 @@ def field(xy, P, f, q, lam=1e-3):
 
 
 def near(xy, q, reach=REACH):
-    """Где карте можно верить: внутри области между точками и не дальше reach от неё."""
+    """Where the map can be trusted: inside the area between the positions and not farther than reach from it."""
     xy, q = np.asarray(xy, float), np.asarray(q, float); n = len(xy); ok = np.zeros(len(q), bool)
     for i in range(n):
         ok |= np.linalg.norm(q - xy[i], axis=1) <= reach
@@ -41,17 +41,17 @@ def near(xy, q, reach=REACH):
 
 
 def gap(xy):
-    """Самое большое расстояние от точки до ближайшей соседки, см: по нему видно, до какой частоты карта надёжна."""
+    """The largest distance from a position to its nearest neighbour, cm: it shows up to which frequency the map is reliable."""
     xy = np.asarray(xy, float); d = np.linalg.norm(xy[:, None] - xy[None], axis=-1) + np.eye(len(xy)) * 1e9; return float(d.min(1).max())
 
 
 def f_ok(xy):
-    """До какой частоты точек хватает: шаг не больше трети длины волны."""
+    """Up to which frequency the positions are enough: the spacing is not more than a third of the wavelength."""
     return C / (3 * gap(xy) / 100) if len(xy) > 1 else 0.0
 
 
 def layout(positions):
-    """Координаты точек, см: x — вправо, y — от колонок. Незаданные ставятся в ряд с шагом 60 см, главное место в нуле."""
+    """Coordinates of the positions, cm: x to the right, y away from the speakers. Unset ones stand in a row 60 cm apart, the main seat at zero."""
     main = next((p for p in positions if p.get("mlp")), None); seats = [p for p in positions if not p.get("extra")]; out = {}
     if main is not None and not main.get("xy"):
         out[main["id"]] = (0.0, 0.0)
@@ -62,7 +62,7 @@ def layout(positions):
         if p["id"] in out:
             continue
         ys = 0.0 if p in seats else 60.0
-        for k in range(1, 60):                  # справа, слева, справа…
+        for k in range(1, 60):                  # right, left, right…
             x = (60.0 if k % 2 else -60.0) * ((k + 1) // 2)
             if all(abs(x - a) > 20 or abs(ys - b) > 20 for a, b in used):
                 break

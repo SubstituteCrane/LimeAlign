@@ -1,0 +1,12 @@
+The Windows package of python-sounddevice brings two variants of the PortAudio library.
+The one with "asio" in its file name is built with the ASIO SDK of Steinberg Media Technologies GmbH.
+
+Lime Align does not use this variant: python-sounddevice loads it only when the environment
+variable SD_ENABLE_ASIO is set.
+
+Since October 2025 the ASIO SDK is available under two licenses: the proprietary Steinberg ASIO
+license or the GNU General Public License version 3. Lime Align is distributed under the
+GNU GPL 3.0; its text is in the file LICENSE.
+
+ASIO is a trademark and software of Steinberg Media Technologies GmbH.
+https://www.steinberg.net/developers/

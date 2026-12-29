@@ -1,8 +1,8 @@
-"""SPL-метр: уровень звука в реальном времени по отсчётам микрофона.
+"""SPL meter: sound level in real time from the samples of the microphone.
 
-Взвешивание A, C и Z по IEC 61672, постоянные времени Fast (125 мс) и Slow (1 с), Leq, максимум, минимум, пик.
-Взвешивание и кривая микрофона применяются одним минимально-фазовым фильтром, блок за блоком.
-Абсолютный уровень даёт одно число offset: дБ SPL = дБFS (rms) + offset. Его находят по внешнему шумомеру."""
+Weighting A, C and Z by IEC 61672, time constants Fast (125 ms) and Slow (1 s), Leq, maximum, minimum, peak.
+The weighting and the microphone curve are applied with one minimum-phase filter, block by block.
+The absolute level comes from one number, offset: dB SPL = dBFS (rms) + offset. It is found with an external sound level meter."""
 from __future__ import annotations
 
 import collections
@@ -12,12 +12,12 @@ import numpy as np
 
 WEIGHTS = ("A", "C", "Z")
 TAUS = {"F": 0.125, "S": 1.0}
-STEP = 0.05                                     # шаг показаний, с
-SUB = 10                                        # подшагов для экспоненциального усреднения
+STEP = 0.05                                     # step of the readings, s
+SUB = 10                                        # substeps for exponential averaging
 
 
 def weight_db(kind, f):
-    """Кривая взвешивания, дБ (0 дБ на 1 кГц)."""
+    """Weighting curve, dB (0 dB at 1 kHz)."""
     f2 = np.maximum(np.asarray(f, float), 1e-3) ** 2
     if kind == "Z":
         return np.zeros_like(f2)
@@ -28,12 +28,12 @@ def weight_db(kind, f):
 
 
 def _fir(db_at, fs, taps):
-    """Минимально-фазовый фильтр с заданной АЧХ."""
+    """Minimum-phase filter with a given magnitude response."""
     n = 1 << 17
     f = np.fft.rfftfreq(n, 1 / fs)
     db = np.maximum(db_at(np.maximum(f, 0.5)), -140.0)
     mag = np.log(10 ** (db / 20))
-    c = np.fft.irfft(mag, n)                    # кепстр: сворачиваем в причинную часть
+    c = np.fft.irfft(mag, n)                    # cepstrum: fold into the causal part
     c[1:n // 2] *= 2; c[n // 2 + 1:] = 0
     h = np.fft.irfft(np.exp(np.fft.rfft(c)), n)[:taps]
     k = taps // 4
@@ -43,13 +43,13 @@ def _fir(db_at, fs, taps):
 
 class SplEngine:
     def __init__(self, fs=48000, cal=None, offset=0.0):
-        """cal — кривая микрофона (объект с freq, db) или None."""
+        """cal: the microphone curve (an object with freq, db) or None."""
         self.fs, self.offset = int(fs), float(offset)
         self.hop = int(round(STEP * self.fs)); self.nfft = 1 << math.ceil(math.log2(0.65 * self.fs))
         taps = self.nfft - self.hop
-        # вне диапазона файла поправка не выдумывается: держится крайнее значение, но не больше 12 дБ
+        # outside the range of the file no correction is invented: the last value is held, but not more than 12 dB
         corr = (lambda f: -np.clip(np.interp(f, cal.freq, cal.db), -12, 12)) if cal is not None else (lambda f: 0.0 * f)
-        sub = lambda f: -10 * np.log10(1 + (5.0 / f) ** 8)      # ниже 5 Гц — не звук, а сквозняк и постоянное смещение
+        sub = lambda f: -10 * np.log10(1 + (5.0 / f) ** 8)      # below 5 Hz it is not sound but a draught and a constant offset
         self.W = np.array([np.fft.rfft(_fir(lambda f, k=k: weight_db(k, f) + corr(f) + sub(f), self.fs, taps), self.nfft) for k in WEIGHTS])
         self.f = np.fft.rfftfreq(self.nfft, 1 / self.fs)
         self.win = np.hanning(self.nfft); self.wn = 2 / (self.nfft * np.sum(self.win ** 2))
@@ -62,11 +62,11 @@ class SplEngine:
         self.e = np.zeros((3, 2)); self.reset()
 
     def reset(self):
-        """Обнулить Leq, максимум, минимум и пик."""
+        """Reset Leq, maximum, minimum and peak."""
         self.sum = np.zeros(3); self.n = 0; self.mx = np.full((3, 2), 1e-20); self.mn = np.full((3, 2), np.inf); self.pk = np.zeros(3); self.t0 = self.t
 
     def push(self, x):
-        """Добавить отсчёты; считает, сколько набралось целых шагов."""
+        """Add samples; computes as many whole steps as have come together."""
         self.pend = np.concatenate([self.pend, np.asarray(x, float).reshape(-1)])
         n = len(self.pend) // self.hop
         for i in range(n):
@@ -80,7 +80,7 @@ class SplEngine:
             self.clip_t = self.t
         y = np.fft.irfft(np.fft.rfft(self.buf)[None] * self.W, self.nfft, axis=1)[:, -self.hop:]
         p = y ** 2; m = p[:, :self.hop // SUB * SUB].reshape(3, SUB, -1).mean(2)
-        settled = self.t > 0.7                  # первые доли секунды фильтры ещё разгоняются
+        settled = self.t > 0.7                  # the filters are still settling during the first fractions of a second
         for k in range(SUB):
             self.e += (m[:, k:k + 1] - self.e) * self.a[None]
             if settled:
@@ -101,7 +101,7 @@ class SplEngine:
         return 10 * math.log10(max(float(p), 1e-20)) + self.offset
 
     def read(self, w="C", tau="S"):
-        """Показания: L, leq, max, min, peak, clip — в дБ с учётом калибровки; None, пока нет данных."""
+        """Readings: L, leq, max, min, peak, clip in dB with the calibration included; None while there is no data."""
         i, j = WEIGHTS.index(w), list(TAUS).index(tau)
         if self.n == 0:
             return None
@@ -115,14 +115,14 @@ class SplEngine:
         return np.array(q).T if q else np.zeros((2, 0))
 
     def spectrum(self):
-        """Уровень в полосах 1/12 октавы, дБ SPL (с поправкой микрофона, без взвешивания)."""
+        """Level in 1/12-octave bands, dB SPL (with the microphone correction, unweighted)."""
         if self.spec is None:
             return None
         return self.bands, 10 * np.log10(self.spec + 1e-20) + self.offset
 
     def calibrate(self, shown, w="C", seconds=3.0):
-        """Подогнать offset так, чтобы средний уровень за последние секунды совпал с внешним прибором.
-        → (новый offset, размах уровня за это время). ValueError с кодом, если условия не годятся."""
+        """Fit the offset so that the mean level of the last seconds matches an external meter.
+        → (new offset, spread of the level over that time). ValueError with a code if the conditions are not right."""
         i = WEIGHTS.index(w); q = [(m[i], e[i, 0]) for t, m, e in self.hist if self.t - t < seconds and t > 1.2]
         if len(q) < seconds / STEP * 0.95:
             raise ValueError("wait")

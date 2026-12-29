@@ -1,7 +1,7 @@
-"""Чтение замеров: текстовый экспорт REW (Measurement as text) и .frd.
+"""Reading measurements: REW text export (Measurement as text) and .frd.
 
-Файлы REW на русской Windows бывают в cp1251, поэтому пробуем несколько кодировок.
-Импульсные WAV читаются, если в системе есть стандартный модуль wave (он есть всегда).
+REW files on a Russian Windows can be in cp1251, so several encodings are tried.
+Impulse WAV files are read with the standard wave module.
 """
 from __future__ import annotations
 
@@ -19,13 +19,13 @@ ENCODINGS = ("utf-8", "cp1251", "latin-1")
 class Measurement:
     id: str
     filename: str
-    freq: np.ndarray            # Гц
-    H: np.ndarray               # комплексная характеристика (линейная амплитуда, радианы)
+    freq: np.ndarray            # Hz
+    H: np.ndarray               # complex response (linear amplitude, radians)
     meta: dict = field(default_factory=dict)
-    pos: str | None = None      # id точки
+    pos: str | None = None      # id of the position
     source: str | None = None   # 'sub:<id>' | 'sum' | 'verify' | 'nf_cone:<id>' | 'nf_port:<id>'
     excluded: bool = False
-    auto: bool = True           # разметка распознана автоматически (False — исправлена вручную)
+    auto: bool = True           # the label was recognised automatically (False: corrected by hand)
 
     @property
     def db(self) -> np.ndarray:
@@ -91,7 +91,7 @@ def parse_header(lines: list[str]) -> dict:
 
 
 def load_text(path: str) -> tuple[np.ndarray, np.ndarray, dict]:
-    """REW .txt / .frd: колонки частота, дБ, [фаза в градусах]."""
+    """REW .txt / .frd: columns frequency, dB, [phase in degrees]."""
     text = _read_text(path)
     header, rows = [], []
     for ln in text.splitlines():
@@ -122,7 +122,7 @@ def load_text(path: str) -> tuple[np.ndarray, np.ndarray, dict]:
 
 
 def _wav(path):
-    """(данные, частота, каналы, байт на отсчёт, вещественные?). Модуль wave не читает 32-bit float, а REW его пишет."""
+    """(data, rate, channels, bytes per sample, floating point?). The wave module cannot read 32-bit float, and REW writes it."""
     b = open(path, "rb").read()
     if b[:4] != b"RIFF" or b[8:12] != b"WAVE":
         raise ValueError("это не файл WAV")
@@ -140,7 +140,7 @@ def _wav(path):
 
 
 def load_wav_ir(path: str, fmax: float = 500.0) -> tuple[np.ndarray, np.ndarray, dict]:
-    """Импульсная характеристика WAV (REW: Export impulse response as WAV). 16/24/32-bit PCM и 32-bit float."""
+    """Impulse response as WAV (REW: Export impulse response as WAV). 16/24/32-bit PCM and 32-bit float."""
     raw, fs, ch, sw, flt = _wav(path)
     if flt:
         x = np.frombuffer(raw, "<f4" if sw == 4 else "<f8").astype(float)

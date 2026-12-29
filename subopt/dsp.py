@@ -1,4 +1,4 @@
-"""Биквады (формулы RBJ), отклики фильтров, сглаживание."""
+"""Biquads (RBJ formulas), filter responses, smoothing."""
 from __future__ import annotations
 
 import numpy as np
@@ -29,12 +29,12 @@ def highpass_coeffs(fc, q, fs):
     return b, a
 
 
-BW4_Q = (0.5411961, 1.3065630)   # Butterworth 4-го порядка = два биквада
+BW4_Q = (0.5411961, 1.3065630)   # 4th-order Butterworth = two biquads
 LR4_Q = (0.7071068, 0.7071068)
 
 
 def lt_coeffs(lt, fs):
-    """Linkwitz transform: (f0, Q0) закрытого саба → (fp, Qp). Один биквад, частоты предыскажены."""
+    """Linkwitz transform: (f0, Q0) of a sealed sub → (fp, Qp). One biquad, the frequencies are prewarped."""
     f0, q0, fp, qp = (float(x) for x in lt); k = 2 * fs
     w0, wp = (k * np.tan(np.pi * f / fs) for f in (f0, fp))
     return tuple(np.array([k * k + w / q * k + w * w, 2 * (w * w - k * k), k * k - w / q * k + w * w]) for w, q in ((w0, q0), (wp, qp)))
@@ -45,7 +45,7 @@ def hp_qs(kind):
 
 
 def hp_sections(fc, kind, fs):
-    """Сабсоник: список (b, a). kind: 'BW24' | 'BW12' | 'LR24'."""
+    """Subsonic filter: a list of (b, a). kind: 'BW24' | 'BW12' | 'LR24'."""
     if not fc:
         return []
     return [highpass_coeffs(fc, q, fs) for q in hp_qs(kind)]

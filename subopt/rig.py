@@ -1,7 +1,7 @@
-"""Стенд: звуковая карта + (по желанию) miniDSP. Общий для встроенных замеров и фидбэка.
+"""The rig: a sound card + (optionally) a miniDSP. Shared by built-in measurements and feedback.
 
-Если miniDSP не подключён через minidsp-rs, всё, что нужно сделать руками
-(загрузить фильтры, выключить саб, переставить микрофон), программа просит через ask().
+If a miniDSP is not connected through minidsp-rs, everything that has to be done by hand
+(load filters, switch a sub off, move the microphone) is requested through ask().
 """
 from __future__ import annotations
 
@@ -24,8 +24,8 @@ class Rig:
     def __init__(self, project, card, st: M.SweepSettings, n_out: int, sub_channel: int, ref_channel,
                  cal=None, dsp=None, preset=1, ask=None, log=None, folder=None, write_subsonic=True,
                  status=None, routing=None, retry=None, outs=None, shared=None):
-        self.shared = shared            # None — входы miniDSP не трогать; иначе входы сабов для общего PEQ
-        self.outs = outs                # саб -> выход, если его задаёт программа (Equalizer APO)
+        self.shared = shared            # None: leave the miniDSP inputs alone; otherwise the inputs of the subs for the shared PEQ
+        self.outs = outs                # sub -> output, when the program decides (Equalizer APO)
         self.p, self.card, self.st = project, card, st
         self.n_out, self.sub_channel, self.ref_channel = n_out, sub_channel, ref_channel
         self.cal, self.dsp, self.preset = cal, dsp, preset
@@ -34,15 +34,15 @@ class Rig:
         self.folder = folder
         self.write_subsonic = write_subsonic
         self.status = status or (lambda text, seconds=0.0: None)
-        self.fs = FS_DEVICE            # частота биквадов в файлах для ручной загрузки
-        self.routing = routing          # None — не трогать; иначе выход -> список входов miniDSP (с 0)
+        self.fs = FS_DEVICE            # rate of the biquads in files for manual upload
+        self.routing = routing          # None: leave alone; otherwise output -> list of miniDSP inputs (from 0)
         self.retry = retry or (lambda text: False)
         self.spl, self.has_spl = M.spl_offset(st, cal)
         self.cur_pos = None
         self.cur_solo = "?"
         self.last = None
 
-    # ---- выходы miniDSP
+    # ---- miniDSP outputs
     def out_of(self, sid):
         if self.outs is not None:
             return self.outs[sid]
@@ -55,8 +55,8 @@ class Rig:
         return max(0, min(3, o))
 
     def clear(self, gains=None):
-        """Выходы сабов в нейтраль. gains: саб -> дБ. None — сохранить выравнивание уровней, а если программа
-        его не задавала, gain не трогать: его могли выставить в самом miniDSP."""
+        """Sub outputs to neutral. gains: sub -> dB. None: keep the level matching, and if the program
+        did not set it, leave the gain alone: it could have been set in the miniDSP itself."""
         g = gains
         if g is None:
             g = self.p.trim or {s["id"]: None for s in self.p.subs}
@@ -71,7 +71,7 @@ class Rig:
                   "запись уровней")
 
     def upload(self, params, cons):
-        params = self.p.with_trim(params)       # выравнивание уровней сабов прибавляется к gain сценария
+        params = self.p.with_trim(params)       # the level matching of the subs is added to the scenario gain
         items = [(self.out_of(s["id"]), p, c) for s, p, c in zip(self.p.subs, params, cons)]
         if self.dsp is not None:
             apo = getattr(self.dsp, "label", "") == "Equalizer APO"
@@ -113,8 +113,8 @@ class Rig:
         self.cur_solo = "?"
 
     def _dsp(self, fn, what):
-        """Команда устройству. Один повтор уже сделан внутри; если снова сбой — спрашиваем «Повторить?»
-        и продолжаем с того же шага."""
+        """A command to the device. One retry is already made inside; if it fails again, we ask "Retry?"
+        and go on from the same step."""
         from .minidsp_cli import MiniDSPError
         apo = getattr(self.dsp, "label", "") == "Equalizer APO"
         while True:
@@ -150,7 +150,7 @@ class Rig:
         self.cur_solo = sid
 
     def silence(self):
-        """Выключить все сабы: замер колонок. Обратно их включит release()."""
+        """Mute all subs: speakers are being measured. release() switches them back on."""
         if self.dsp is not None:
             self.status(t2("Выключение всех сабов", "Muting all subs")); self.cur_solo = "partial"
             self._dsp(lambda: self.dsp.mute(self.preset, [self.out_of(s["id"]) for s in self.p.subs], []), t2("выключение сабов", "muting the subs"))
@@ -160,7 +160,7 @@ class Rig:
             self.cur_solo = "silent"
 
     def measure_speaker(self, ch, name, drop_db=10.0):
-        """Свип на колонку во всей полосе: нужен точный момент прихода. → (f, H, приход относительно опоры в мс или None)."""
+        """A full-range sweep on a speaker: the exact arrival time is needed. → (f, H, arrival relative to the reference in ms or None)."""
         from dataclasses import replace
         st = replace(self.st, f1=20.0, f2=min(20000.0, 0.45 * self.st.fs), level_dbfs=self.st.level_dbfs - drop_db)
         plan = M.build_plan(st, self.n_out, [(ch, "spk")], self.ref_channel)
@@ -176,12 +176,12 @@ class Rig:
         return fo, H * 10 ** (off / 20), None if r.ref_time_s is None else (r.lat["spk"] - r.ref_time_s) * 1000, st
 
     def release(self):
-        """Включить все сабы обратно (после отдельного замера, остановки или ошибки)."""
+        """Switch all subs back on (after a single measurement, a stop or an error)."""
         if self.dsp is None or self.cur_solo in (None, "?", "silent"):
             return
         try:
             self.solo(None)
-        except Exception as e:      # noqa: BLE001 — не прячем исходную ошибку, но предупреждаем
+        except Exception as e:      # noqa: BLE001 — the original error is not hidden, but we warn
             self.log(f"Внимание: не удалось включить сабы обратно ({e}). Проверьте mute на выходах miniDSP.")
 
     def move_to(self, pid):
@@ -192,7 +192,7 @@ class Rig:
             self.cur_pos = pid
         return True
 
-    # ---- замеры
+    # ---- measurements
     def measure(self, pid, label):
         plan = M.build_plan(self.st, self.n_out, [(self.sub_channel, str(label))], self.ref_channel)
         who = "все вместе" if label == "sum" else (self.p.sub(label)["name"] if self.p.sub(label) else str(label))
@@ -210,22 +210,22 @@ class Rig:
         if bad:
             raise RigError("; ".join(bad))
         fo, H = r.measurements[str(label)]
-        return fo, H * 10 ** (self.spl / 20)      # в дБ SPL (или dBFS без калибровки уровня)
+        return fo, H * 10 ** (self.spl / 20)      # in dB SPL (or dBFS without level calibration)
 
     def _harmonics(self, rec, plan, tag, r):
-        """Гармоники этого же свипа, в тех же единицах, что и замер."""
+        """Harmonics of the same sweep, in the same units as the measurement."""
         from . import harmonics as HM
         try:
             seg = next(s for s in plan.segments if s.kind == "sweep" and s.tag == tag)
             h = HM.track(rec, seg.start + int(round(r.lat.get(tag, 0.0) * self.st.fs)), self.st)
-        except Exception:      # noqa: BLE001 — замер важнее этого дополнения
+        except Exception:      # noqa: BLE001 — the measurement matters more than this extra
             return None
         k0 = self.spl - self.st.level_dbfs + 3.01
         fix = lambda f: k0 - (np.interp(f, self.cal.freq, self.cal.db) if self.cal is not None else 0.0)
         return dict(f=h["f"], L={k: v + fix(k * h["f"]) for k, v in h["L"].items()}, noise=h["noise"] + fix(3 * h["f"]))
 
     def measure_tone(self, freq, level_dbfs, seconds=3.0):
-        """Чистый тон на сабе: → harmonics.tone в единицах замера."""
+        """A pure tone on a sub: → harmonics.tone in the units of the measurement."""
         from . import harmonics as HM
         fs = self.st.fs; n = int((seconds + 1.0) * fs); t = np.arange(n) / fs; f = round(freq * seconds) / seconds
         x = np.sin(2 * np.pi * f * t) * 10 ** (M.clamp_level(level_dbfs) / 20); k = int(0.25 * fs)
@@ -249,7 +249,7 @@ class Rig:
         return fo, H * 10 ** (self.spl / 20)
 
     def measure_sequence(self, pid, include_sum=True, on_each=None):
-        """Все сабы по очереди (лишние выключаются через miniDSP), затем все вместе."""
+        """All subs in turn (the others are muted through the miniDSP), then all together."""
         if self.dsp is None:
             raise RigError("последовательный замер работает только с автоматическим управлением miniDSP")
         self.cur_pos = pid
@@ -265,7 +265,7 @@ class Rig:
         return out
 
     def level_check(self, seconds=2.0):
-        """Розовый шум в полосе свипа на уровне свипа: пик входа, уровень, шум, запас."""
+        """Pink noise in the band and at the level of the sweep: input peak, level, noise, margin."""
         st = self.st
         x = M.band_noise(st.fs, seconds, max(st.f1, 15), st.f2, st.level_dbfs - 3)
         self.status("Проверка уровня", seconds + 2.0)
@@ -278,7 +278,7 @@ class Rig:
         peak = 20 * np.log10(np.max(np.abs(rec)) + 1e-12)
         lvl = 20 * np.log10(np.sqrt(np.mean(sig ** 2)) + 1e-12)
         noise = 20 * np.log10(np.sqrt(np.mean(nz ** 2)) + 1e-12)
-        # уровень шума-сигнала в SPL: rms dBFS − Sens + 94 (+ поправка); без калибровки — None
+        # level of the noise signal in SPL: rms dBFS − Sens + 94 (+ correction); None without calibration
         spl = None
         if self.cal is not None and self.cal.sens is not None:
             spl = float(lvl - self.cal.sens + 94.0 + st.mic_correction_db)
@@ -288,7 +288,7 @@ class Rig:
 
 
 class SimRig(Rig):
-    """Стенд на симуляторе: комната SimRoom + SimMiniDSP. Для тестов и демонстрации."""
+    """A rig on the simulator: the SimRoom room + SimMiniDSP. For tests and demonstration."""
 
     def __init__(self, project, room, sim_dsp, st, sub_channel=3, ref_channel=2, n_out=8):
         super().__init__(project, room, st, n_out, sub_channel, ref_channel, dsp=sim_dsp)

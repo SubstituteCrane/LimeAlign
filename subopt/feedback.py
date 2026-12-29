@@ -1,18 +1,18 @@
-"""Оптимизация с фидбэком: загрузить → замерить → сравнить с прогнозом → поправить модель → пересчитать.
+"""Optimization with feedback: upload → measure → compare with the prediction → correct the model → recompute.
 
-Цикл (одна итерация):
- 1. Загрузить текущие фильтры в miniDSP (сам или вручную, если minidsp-rs не подключён).
- 2. В выбранных точках замерить каждый саб отдельно (остальные выключены) и все вместе.
- 3. Сравнить каждый замер с прогнозом. Из замера с фильтрами получаем «настоящий» отклик
-    саба без фильтров: замер / (отклик загруженных фильтров).
- 4. Если расхождение в пределах допуска — готово. Иначе:
-    * в замеренных точках модель заменяется новыми данными;
-    * «электрические» отличия тракта (задержка, уровень, полярность), найденные на MLP,
-      переносятся на остальные точки — они от места не зависят;
-    * оптимизатор продолжает поиск от текущих параметров.
- 5. Повторить. Результатом всегда остаются фильтры, которые были загружены и замерены.
+The loop (one iteration):
+ 1. Upload the current filters to the miniDSP (automatically, or by hand if minidsp-rs is not connected).
+ 2. At the chosen positions measure each sub alone (the others are muted) and all of them together.
+ 3. Compare every measurement with the prediction. A measurement with filters gives the "real" response
+    of the sub without filters: measurement / (response of the uploaded filters).
+ 4. If the difference is within the tolerance, the work is done. Otherwise:
+    * at the measured positions the model is replaced with the new data;
+    * "electrical" differences of the path (delay, level, polarity) found at the main seat
+      are carried over to the other positions, because they do not depend on the place;
+    * the optimizer goes on searching from the current parameters.
+ 5. Repeat. The result is always the filters that were uploaded and measured.
 
-Оборудование подаётся объектом rig (см. HardwareRig в gui и SimRig в тестах):
+The hardware is passed as a rig object (see HardwareRig in the interface and SimRig in the tests):
     rig.upload(params, cons)      rig.solo(sid | None)      rig.measure(pid, label) -> (f, H)
     rig.move_to(pid) -> bool      rig.log(text)
 """
@@ -31,9 +31,9 @@ from .rew_io import Measurement
 @dataclass
 class FeedbackCfg:
     max_iter: int = 3
-    tol_db: float = 1.0            # допуск формы АЧХ (СКО, дБ)
-    positions: str = "mlp"         # 'mlp' — только главное место; 'all' — все точки (микрофон переставлять)
-    reopt_generations: int = 200
+    tol_db: float = 1.0            # tolerance for the shape of the response (RMS, dB)
+    positions: str = "mlp"         # 'mlp': the main seat only; 'all': all positions (the microphone is moved)
+    reopt_generations: int = 100
     transfer_electrical: bool = True
 
 
@@ -53,7 +53,7 @@ def flatness(f, H, s: O.OptSettings):
 
 
 def compare(f, meas, pred, frac=12):
-    """(СКО формы в дБ, сдвиг уровня, комплексная ошибка в дБ относительно прогноза)."""
+    """(RMS of the shape in dB, level shift, complex error in dB relative to the prediction)."""
     Lm, Lp = dsp.smooth_db(f, meas, frac), dsp.smooth_db(f, pred, frac)
     d = Lm - Lp
     off = float(np.median(d))
@@ -64,7 +64,7 @@ def compare(f, meas, pred, frac=12):
 
 
 def electrical_delta(f, new, old, f_lo=25.0, f_hi=100.0):
-    """Отличие тракта, одинаковое для всех точек: уровень (дБ), задержка (мс), полярность."""
+    """Difference of the path that is the same at all positions: level (dB), delay (ms), polarity."""
     sel = (f >= f_lo) & (f <= f_hi)
     r = new[sel] / (old[sel] + 1e-30)
     w = np.abs(old[sel]) ** 2
@@ -91,7 +91,7 @@ def apply_delta(m: Measurement, d: dict, new_id: str) -> Measurement:
 
 
 def run(project, rig, cfg: FeedbackCfg, start_params=None, progress=None, stop=None, on_data=None) -> dict:
-    """on_data(kind, iteration, pid, sid, f, measured, predicted) — для живого графика."""
+    """on_data(kind, iteration, pid, sid, f, measured, predicted) feeds the live chart."""
     on_data = on_data or (lambda *a: None)
     progress = progress or (lambda text, frac: None)
     stop = stop or (lambda: False)
@@ -109,13 +109,13 @@ def run(project, rig, cfg: FeedbackCfg, start_params=None, progress=None, stop=N
         if stop():
             raise FeedbackStopped()
 
-    prob = O.Problem(mp, pids, subs, mlp, cons, s)
+    prob = O.Problem(mp, pids, subs, mlp, cons, s, project.pos_weights())
     if start_params is None:
         progress("Начальная оптимизация…", 0.02)
         res = O.run(prob, stop=stop)
         params = res["params"]
     else:
-        # сценарий мог считаться с другой целью уровня — подгоняем общий gain под текущую
+        # the scenario may have been computed for another target level: fit the common gain to the current one
         params, _ = O.apply_level(prob, O.fit_params(prob, start_params))
     f = _grid(s)
     iters = []
@@ -171,9 +171,9 @@ def run(project, rig, cfg: FeedbackCfg, start_params=None, progress=None, stop=N
             if coh > -10:
                 rig.log("Внимание: сумма отдельных замеров не совпадает с общим замером — "
                         "тайминг плавает между замерами (проверьте опорный канал).")
-        # по саб-замерам важны форма, уровень относительно других сабов и фаза (комплексная ошибка
-        # ловит задержку и полярность). Общий для всех сабов сдвиг уровня (другие единицы, громкость)
-        # на результат не влияет — его вычитаем.
+        # for single subs three things matter: the shape, the level relative to the other subs and the phase (the complex error
+        # catches delay and polarity). A level shift common to all subs (other units, volume)
+        # does not affect the result, so it is subtracted.
         common = float(np.mean([v["offset"] for v in rec["subs"].values()]))
         worst = max(max(v["rms"], abs(v["offset"] - common), 0.0 if v["cerr"] <= -15 else 99.0)
                     for v in rec["subs"].values())
@@ -188,7 +188,7 @@ def run(project, rig, cfg: FeedbackCfg, start_params=None, progress=None, stop=N
         if it == cfg.max_iter:
             rig.log("Достигнуто наибольшее число итераций: оставлены последние загруженные и замеренные фильтры.")
             break
-        # --- поправка модели
+        # --- correction of the model
         for j, sid in enumerate(subs):
             fm, raw = new_raw[(mlp, sid)]
             old_m = mp[(mlp, sid)]
@@ -220,7 +220,8 @@ def run(project, rig, cfg: FeedbackCfg, start_params=None, progress=None, stop=N
                     project.measurements.append(apply_delta(old, d, f"m{project._n}"))
                     old.excluded = True
         pids, mp = project.opt_inputs()
-        prob = O.Problem(mp, pids, subs, mlp, cons, s)
+        s.restarts = 1                          # it starts from filters that already work
+        prob = O.Problem(mp, pids, subs, mlp, cons, s, project.pos_weights())
         progress(f"Итерация {it}: пересчёт фильтров", base + 0.9 / cfg.max_iter)
         res = O.run(prob, stop=stop, start_params=params, generations=cfg.reopt_generations,
                     progress=lambda g, n, fv: progress(f"Итерация {it}: пересчёт фильтров, поколение {g} из {n}",
@@ -229,12 +230,12 @@ def run(project, rig, cfg: FeedbackCfg, start_params=None, progress=None, stop=N
         on_data("params", it, mlp, None, f, None, None)
         check()
     pids, mp = project.opt_inputs()
-    prob = O.Problem(mp, pids, subs, mlp, cons, s)
+    prob = O.Problem(mp, pids, subs, mlp, cons, s, project.pos_weights())
     x = O.params_to_x(prob, params)
     m = prob.metrics(x[None]); base = prob.baseline()
     last = iters[-1]
     metrics = dict(flat=float(m["flat"][0]), stsv=float(m["stsv"][0]), eff=float(m["eff"][0]),
                    base_flat=base["flat"], base_stsv=base["stsv"], base_eff=base["eff"],
-                   flat_meas=last["sums"][mlp]["flat_meas"], levels=[])
+                   flat_meas=last["sums"][mlp]["flat_meas"], levels=[], near=O.reliability(prob, params))
     return dict(params=params, iterations=iters, converged=converged, metrics=metrics,
                 positions=prob.pos_ids, final=final_sum)

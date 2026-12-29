@@ -1,8 +1,8 @@
-"""Язык интерфейса (русский / английский) и всплывающие подсказки.
+"""Interface language (Russian / English) and tooltips.
 
-Интерфейс пишется по-русски; при английском языке тексты виджетов переводятся
-на лету: сначала точное совпадение, затем замена известных фрагментов.
-Выбранный язык хранится в маленьком файле настроек ~/.subopt.json.
+Engine texts are written in Russian; in English they are translated on the fly:
+first an exact match, then known fragments are replaced.
+The chosen language is stored in a small settings file, ~/.subopt.json.
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def load_lang():
 
 
 def load_cfg() -> dict:
-    """Настройки программы на этом компьютере (~/.subopt.json): язык, оборудование."""
+    """Program settings on this computer (~/.subopt.json): language, hardware."""
     try:
         with open(CONFIG, encoding="utf-8") as fh:
             d = json.load(fh)
@@ -50,7 +50,7 @@ def save_lang(lang):
     save_cfg(lang=lang)
 
 
-# ---------------------------------------------------------------- точные строки
+# ---------------------------------------------------------------- exact strings
 EN = {
     "ШАГИ": "STEPS",
     "1  Замеры и разметка": "1  Measurements", "2  Профиль сабов": "2  Sub profile", "3  Диагностика": "3  Diagnostics",
@@ -132,13 +132,13 @@ EN = {
         "no point has measurements of all subs. Check the labels on the Measurements tab.",
     "Комплексный": "Complete", "Только STSV": "STSV only", "Только фаза": "Phase only", "Ровность MLP": "MLP flatness",
     "Макс. SPL": "Max SPL", "Свой": "Custom", "ещё не сохранён": "not saved yet", "Язык": "Language",
-    # история
+    # history
     "Выбор MLP": "MLP choice", "Новая точка": "New point", "Новый саб": "New sub", "Удаление замеров": "Measurements deleted",
     "Удаление саба": "Sub deleted", "Удаление точки": "Point deleted", "Удаление сценария": "Scenario deleted",
     "Исключение замеров": "Measurements excluded", "Перестановка точек": "Points swapped", "Разметка": "Labels",
     "Шаблон имени": "Name template", "Ограничения из профиля": "Limits from profile", "Профиль саба": "Sub profile",
     "Перед возвратом версии": "Before restoring a version",
-    # диагностика
+    # diagnostics
     "Нет замеров": "No measurements", "Добавьте файлы на вкладке «Замеры».": "Add files on the Measurements tab.",
     "Нет акустического референса": "No acoustic timing reference", "Нет фазы": "No phase",
     "Разный уровень свипа": "Different sweep levels", "Замеры из разных сессий": "Measurements from different sessions",
@@ -148,7 +148,7 @@ EN = {
     "Замер шума не перекрывает диапазон замеров.": "The noise measurement does not cover the measurement range.",
 }
 
-# ---------------------------------------------------------------- фрагменты (длинные — первыми)
+# ---------------------------------------------------------------- fragments (long ones first)
 PHRASES = [
     ("Общее для всех сабов (вход miniDSP):", "Shared by all subs (miniDSP input):"), ("Общее для всех сабов", "Shared by all subs"),
     ("монопольный режим не включился: устройство занято другой программой или не поддерживает эту частоту и число каналов",
@@ -209,7 +209,7 @@ PHRASES = [
     ("Макс. SPL", "Max SPL"),
     ("Новый проект", "New project"), ("Сценарий ", "Scenario "), ("Саб ", "Sub "), (" из ", " of "), (" в ", " in "),
 ]
-# ---------------------------------------------------------------- оборудование и фидбэк
+# ---------------------------------------------------------------- hardware and feedback
 EN2 = {
     "2  Встроенный замер": "2  Built-in measurement", "3  Профиль сабов": "3  Sub profile", "4  Диагностика": "4  Diagnostics",
     "5  Оптимизация": "5  Optimization", "6  Оптимизация с фидбэком": "6  Feedback optimization",
@@ -583,11 +583,11 @@ def tr(s):
 
 
 def t2(ru, en):
-    """Явный выбор строки там, где перевод фрагментами неудобен."""
+    """Explicit choice of a string where translation by fragments is awkward."""
     return en if LANG == "en" else ru
 
 
-# ---------------------------------------------------------------- подсказки
+# ---------------------------------------------------------------- hints
 TIPS = {
     "+ Добавить файлы (.txt, .frd, .wav)": ("Импорт замеров из REW: File → Export → Measurement as text (с фазой) или импульс WAV.",
                                             "Import REW measurements: File → Export → Measurement as text (with phase) or a WAV impulse."),

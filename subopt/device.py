@@ -1,7 +1,7 @@
-"""Generic EQ: описание любого эквалайзера — сколько полос, какие пределы и шаги регулировки.
+"""Generic EQ: a description of any equalizer, with its number of bands, limits and steps.
 
-Нужен тем, у кого нет miniDSP: сабвуфер со своим приложением, ресивер, другой процессор.
-Поиск сразу идёт по значениям, которые можно набрать на устройстве, а не округляет результат в конце.
+For those without a miniDSP: a subwoofer with its own app, a receiver, another processor.
+The search runs over values that can really be set on the device instead of rounding the result at the end.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def active(settings) -> dict | None:
 
 
 def q_to_bw(q):
-    """Q → ширина полосы в октавах."""
+    """Q → bandwidth in octaves."""
     return 2 / math.log(2) * np.arcsinh(1 / (2 * np.asarray(q, float)))
 
 
@@ -43,7 +43,7 @@ def freqs(d) -> list[float]:
 
 
 def check(d):
-    """Проверить описание устройства; ошибка — ValueError с понятным текстом."""
+    """Check the description of a device; an error is a ValueError with a clear text."""
     if not 0 <= d["n_peq"] <= 20 or not 0 <= d["n_ap"] <= 4:
         raise ValueError("Generic EQ: полос PEQ — от 0 до 20, all-pass — от 0 до 4")
     for a, b, t in (("f_min", "f_max", "частота"), ("q_min", "q_max", "добротность или ширина"),
@@ -63,7 +63,7 @@ def check(d):
 
 
 def limit(c, d, s):
-    """Ограничения саба, урезанные до возможностей устройства (берётся меньшее из двух)."""
+    """Limits of a sub cut down to what the device can do (the smaller of the two)."""
     c = copy.copy(c)
     c.n_peq = min(c.n_peq, d["n_peq"]); c.n_ap = min(c.n_ap, d["n_ap"])
     c.max_boost = min(c.max_boost, d["g_max"]); c.max_cut = min(abs(c.max_cut), -d["g_min"])
@@ -72,7 +72,7 @@ def limit(c, d, s):
     q0, q1 = (d["q_min"], d["q_max"]) if d["width"] == "Q" else (float(bw_to_q(d["q_max"])), float(bw_to_q(d["q_min"])))
     for a, b in (("peq_q_min", "peq_q_max"), ("ap_q_min", "ap_q_max")):
         lo, hi = max(getattr(c, a), q0), min(getattr(c, b), q1)
-        if lo > hi:                      # пределы не пересекаются: главнее устройство
+        if lo > hi:                      # the limits do not overlap: the device wins
             lo, hi = q0, q1
         setattr(c, a, lo); setattr(c, b, hi)
     fl = freqs(d)
@@ -87,7 +87,7 @@ def limit(c, d, s):
 
 
 def grid(x, step, lo, hi):
-    """Округлить до шага, не выходя за пределы."""
+    """Round to the step without leaving the limits."""
     if step <= 0:
         return np.clip(x, lo, hi)
     a, b = np.ceil(lo / step - 1e-9) * step, np.floor(hi / step + 1e-9) * step
@@ -95,7 +95,7 @@ def grid(x, step, lo, hi):
 
 
 def make_snap(prob, d):
-    """Функция X → X с ближайшими значениями, которые можно набрать на устройстве."""
+    """A function X → X with the nearest values that can be set on the device."""
     fl = np.array(freqs(d)); lo, hi = prob.lo, prob.hi
 
     def snap_q(x, a, b):
@@ -125,7 +125,7 @@ def make_snap(prob, d):
                 X[:, i + 1] = grid(X[:, i + 1], d["g_step"], lo[i + 1], hi[i + 1])
                 X[:, i + 2] = snap_q(X[:, i + 2], lo[i + 2], hi[i + 2])
             if len(fl) and npq > 1:
-                # у графического эквалайзера один движок на частоту: повторы обнуляем
+                # a graphic equalizer has one slider per frequency: repeats are set to zero
                 F = X[:, i0:i0 + 3 * npq:3]
                 for k in range(1, npq):
                     dup = (np.abs(F[:, :k] - F[:, k:k + 1]) < 1e-6).any(1)
@@ -142,7 +142,7 @@ def describe(d) -> str:
 
 
 def table(subs, params, cons, d) -> str:
-    """Настройки для ввода руками: по строке на полосу."""
+    """Settings to type in by hand: one line per band."""
     from .optimizer import common_of, fold
     t = []; com = common_of(params)
     if com and not d.get("n_shared"):

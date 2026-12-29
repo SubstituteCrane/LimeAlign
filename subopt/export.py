@@ -1,4 +1,4 @@
-"""Экспорт фильтров: miniDSP biquad, сводка, CSV, REW, Equalizer APO."""
+"""Export of filters: miniDSP biquads, summary, CSV, REW, Equalizer APO."""
 from __future__ import annotations
 
 import csv
@@ -15,7 +15,7 @@ def _clean(name: str) -> str:
 
 
 def biquads(p: dict, fs: float, c=None):
-    """Список (тип, описание, b, a) в порядке файла: Linkwitz transform, all-pass, PEQ. Общие фильтры сюда не входят."""
+    """List of (type, description, b, a) in the order of the file: Linkwitz transform, all-pass, PEQ. Shared filters are not included."""
     out = []
     if c is not None and c.lt:
         b, a = dsp.normalized(*dsp.lt_coeffs(c.lt, fs))
@@ -30,7 +30,7 @@ def biquads(p: dict, fs: float, c=None):
 
 
 def minidsp_text(p: dict, fs: float, c=None) -> str:
-    """Формат miniDSP: a1, a2 со знаком минус относительно стандартной записи."""
+    """miniDSP format: a1 and a2 have the opposite sign to the standard notation."""
     lines = []
     bq = biquads(p, fs, c)
     for i, (_, _, b, a) in enumerate(bq, 1):

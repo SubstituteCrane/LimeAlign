@@ -1,4 +1,4 @@
-"""Общий индикатор уровня микрофона: звуковая карта кладёт сюда уровень каждые ~50 мс, окно рисует."""
+"""Shared microphone level indicator: the sound card puts the level here every ~50 ms, the window draws it."""
 from __future__ import annotations
 
 import collections

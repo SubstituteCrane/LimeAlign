@@ -1,13 +1,13 @@
-"""Встроенный замер: свип, деконволюция, опорный сигнал тайминга, калибровка микрофона.
+"""Built-in measurement: sweep, deconvolution, timing reference, microphone calibration.
 
-Здесь только математика (numpy). Работа со звуковой картой — в audio_io.py.
+Only mathematics here (numpy). Work with the sound card is in audio_io.py.
 
-Схема одного замера (один поток воспроизведения/записи):
-    [тишина] [опорный чирп на канал опоры] [пауза] [свип на канал саба] ... [хвост]
-Опорный чирп (высокие частоты, через центральную колонку) даёт момент прихода опоры.
-Отклик саба отсчитывается от него — так же, как «acoustic timing reference» в REW.
-Поэтому задержки разных замеров сравнимы, даже если задержка звуковой карты меняется
-между запусками.
+One measurement (a single playback/recording stream):
+    [silence] [reference chirp on the reference channel] [pause] [sweep on the sub channel] ... [tail]
+The reference chirp (high frequencies, through the center speaker) gives the arrival time of the reference.
+The response of the sub is counted from it, just like the "acoustic timing reference" in REW.
+This makes the delays of different measurements comparable even if the latency of the sound card changes
+between runs.
 """
 from __future__ import annotations
 
@@ -27,31 +27,31 @@ class SweepSettings:
     f2: float = 200.0
     length_s: float = 8.0
     level_dbfs: float = -12.0
-    fft_len: int = 262144         # 256k при 48 кГц: разрешение 0.18 Гц
-    pre_s: float = 0.5            # тишина в начале (для оценки шума)
-    tail_s: float = 3.0           # хвост после свипа (реверберация комнаты)
+    fft_len: int = 262144         # 256k at 48 kHz: a resolution of 0.18 Hz
+    pre_s: float = 0.5            # silence at the beginning (to estimate the noise)
+    tail_s: float = 3.0           # tail after the sweep (reverberation of the room)
     ref_mode: str = "acoustic"    # 'acoustic' | 'none'
     ref_f1: float = 500.0
     ref_f2: float = 8000.0
     ref_len_s: float = 0.5
     ref_level_dbfs: float = -18.0
-    ir_left_ms: float = 100.0     # окно ИХ до пика
-    ir_right_ms: float = 2500.0   # окно ИХ после пика
-    noise_s: float = 3.0          # длительность замера фонового шума
-    mic_correction_db: float = 0.0  # поправка уровня микрофона (громкость записи Windows ниже 100 %, калибровка по шумомеру)
-    spl_manual: bool = False      # уровень откалиброван по шумомеру без Sens Factor
+    ir_left_ms: float = 100.0     # window of the impulse response before the peak
+    ir_right_ms: float = 2500.0   # window of the impulse response after the peak
+    noise_s: float = 3.0          # length of the background noise measurement
+    mic_correction_db: float = 0.0  # correction of the microphone level (Windows recording volume below 100 %, calibration with a meter)
+    spl_manual: bool = False      # the level is calibrated with a meter, without a Sens Factor
 
 
-MAX_LEVEL_DBFS = -3.0             # жёсткий предел выходного уровня
+MAX_LEVEL_DBFS = -3.0             # hard limit of the output level
 
 
 def clamp_level(db):
     return float(min(db, MAX_LEVEL_DBFS))
 
 
-# ---------------------------------------------------------------- сигналы
+# ---------------------------------------------------------------- signals
 def log_sweep(fs, f1, f2, T, level_dbfs, fade_ms=50.0):
-    """Экспоненциальный свип (Фарина) с плавным началом и концом."""
+    """Exponential sweep (Farina) with a smooth start and end."""
     n = int(round(T * fs))
     t = np.arange(n) / fs
     L = T / np.log(f2 / f1)
@@ -64,7 +64,7 @@ def log_sweep(fs, f1, f2, T, level_dbfs, fade_ms=50.0):
 
 
 def band_noise(fs, T, f1, f2, level_dbfs, seed=0):
-    """Розовый шум в полосе f1..f2 (для проверки уровня)."""
+    """Pink noise in the band f1..f2 (to check the level)."""
     n = int(T * fs)
     rng = np.random.default_rng(seed)
     X = np.fft.rfft(rng.standard_normal(n))
@@ -80,10 +80,10 @@ def band_noise(fs, T, f1, f2, level_dbfs, seed=0):
 @dataclass
 class Segment:
     kind: str           # 'ref' | 'sweep'
-    channel: int        # выходной канал (с 0)
-    start: int          # отсчёт начала в потоке
+    channel: int        # output channel (from 0)
+    start: int          # first sample in the stream
     signal: np.ndarray = field(repr=False)
-    tag: str = ""       # id саба или иная метка
+    tag: str = ""       # id of a sub or another label
 
 
 @dataclass
@@ -101,7 +101,7 @@ class Plan:
 
 
 def build_plan(st: SweepSettings, n_out: int, sweep_channels: list[tuple[int, str]], ref_channel: int | None) -> Plan:
-    """sweep_channels — список (канал, метка): несколько свипов подряд в одном потоке."""
+    """sweep_channels: a list of (channel, label), several sweeps in a row in one stream."""
     fs = st.fs
     pos = int(st.pre_s * fs)
     segs = []
@@ -120,9 +120,9 @@ def build_plan(st: SweepSettings, n_out: int, sweep_channels: list[tuple[int, st
     return Plan(fs, n_out, pos, segs)
 
 
-# ---------------------------------------------------------------- деконволюция
+# ---------------------------------------------------------------- deconvolution
 def _deconv(rec, seg: Segment, n_fft, f_lo, f_hi, fs):
-    """Импульсная характеристика: отсчёт 0 = момент начала сегмента в потоке."""
+    """Impulse response: sample 0 = the start of the segment in the stream."""
     y = np.zeros(n_fft)
     chunk = rec[seg.start:seg.start + n_fft]
     y[:len(chunk)] = chunk
@@ -137,7 +137,7 @@ def _deconv(rec, seg: Segment, n_fft, f_lo, f_hi, fs):
 
 
 def _peak_time(f, H, fs, n_fft):
-    """Время пика ИХ (с) с субсэмпловой точностью."""
+    """Time of the impulse peak (s) with subsample precision."""
     ir = np.fft.irfft(H, n_fft)
     k = int(np.argmax(np.abs(ir)))
     if 0 < k < n_fft - 1:
@@ -148,7 +148,7 @@ def _peak_time(f, H, fs, n_fft):
 
 
 def _window(f, H, n_fft, fs, t0, left_ms, right_ms):
-    """Окно вокруг момента t0 (с): полу-Ханн слева и справа."""
+    """Window around the moment t0 (s): half-Hann on the left and on the right."""
     ir = np.fft.irfft(H, n_fft)
     k0 = int(round(t0 * fs))
     L, R = int(left_ms / 1000 * fs), int(right_ms / 1000 * fs)
@@ -171,16 +171,16 @@ def out_grid(f_lo=5.0, f_hi=1000.0, per_oct=192):
 class Result:
     measurements: dict           # tag -> (freq, H complex)
     ref_time_s: float | None
-    peak_dbfs: float             # пик записи
-    noise_dbfs: float            # уровень шума в начальной тишине
+    peak_dbfs: float             # peak of the recording
+    noise_dbfs: float            # noise level in the initial silence
     snr_db: float
     notes: list
-    lat: dict = field(default_factory=dict)     # tag -> задержка прихода свипа, с
-    harm: dict | None = None                    # гармоники по свипу (harmonics.track), дБ SPL или dBFS
+    lat: dict = field(default_factory=dict)     # tag -> arrival delay of the sweep, s
+    harm: dict | None = None                    # harmonics from the sweep (harmonics.track), dB SPL or dBFS
 
 
 def dec_len(st: SweepSettings):
-    """Длина БПФ деконволюции: свип + хвост целиком (не меньше настройки FFT)."""
+    """FFT length for deconvolution: the whole sweep and tail (not less than the FFT setting)."""
     need = int((st.length_s + st.tail_s + 1.0) * st.fs)
     return max(st.fft_len, 1 << int(np.ceil(np.log2(need))))
 
@@ -212,8 +212,8 @@ def analyze(rec: np.ndarray, plan: Plan, st: SweepSettings, cal=None) -> Result:
         lat[s.tag] = tp
         Hw = _window(f, H, n_fft, fs, tp, st.ir_left_ms, st.ir_right_ms)
         if t_ref is not None:
-            # Обе ИХ отсчитаны от начала своего сегмента в одном потоке, задержка карты общая.
-            # Вычитаем время прихода опоры: 0 = приход опоры (как acoustic reference в REW).
+            # Both impulse responses are counted from the start of their segments in one stream, the latency is common.
+            # Subtract the arrival time of the reference: 0 = arrival of the reference (like the acoustic reference in REW).
             Hw = Hw * np.exp(1j * 2 * np.pi * f * t_ref)
         seg_rec = rec[s.start:s.start + len(s.signal)]
         sig_rms.append(20 * np.log10(np.sqrt(np.mean(seg_rec ** 2)) + 1e-12))
@@ -229,10 +229,10 @@ def analyze(rec: np.ndarray, plan: Plan, st: SweepSettings, cal=None) -> Result:
 
 
 def spl_offset(st: SweepSettings, cal=None):
-    """Смещение, переводящее отклик (выход в dBFS → вход в dBFS) в дБ SPL при уровне свипа.
-    Sens Factor UMIK — уровень входа в dBFS (синус полной шкалы = −3.01 dBFS) при 94 дБ SPL
-    и громкости записи Windows 100 %. Без него уровень остаётся относительным (dBFS).
-    Возвращает (смещение, есть_SPL)."""
+    """Offset that turns the response (output in dBFS → input in dBFS) into dB SPL at the level of the sweep.
+    The UMIK Sens Factor is the input level in dBFS (a full-scale sine = −3.01 dBFS) at 94 dB SPL
+    and a Windows recording volume of 100 %. Without it the level stays relative (dBFS).
+    Returns (offset, has_SPL)."""
     base = st.level_dbfs - 3.01 + st.mic_correction_db
     if cal is not None and cal.sens is not None:
         return base - cal.sens + 94.0, True
@@ -242,13 +242,13 @@ def spl_offset(st: SweepSettings, cal=None):
 
 
 def noise_spectrum(rec: np.ndarray, st: SweepSettings, cal=None):
-    """Шум комнаты в тех же единицах, что и отклик свипа (шум, делённый на спектр свипа).
-    Тогда сравнение с замером саба даёт настоящий запас сигнал/шум после деконволюции."""
+    """Room noise in the same units as the sweep response (noise divided by the spectrum of the sweep).
+    Comparing it with a sub measurement then gives the real signal to noise after deconvolution."""
     fs, n_fft = st.fs, dec_len(st)
     sw = log_sweep(fs, st.f1, st.f2, st.length_s, st.level_dbfs)
     y = np.zeros(n_fft); r = np.asarray(rec, float).reshape(-1)[:n_fft]; y[:len(r)] = r
-    # короткая запись шума: пересчитываем мощность на полную длину окна деконволюции
-    # в настоящем замере после начала свипа записано свип + хвост + ~2 с — столько шума и попадает в отклик
+    # a short noise recording: scale its power to the full length of the deconvolution window
+    # in a real measurement the sweep + the tail + ~2 s are recorded after the sweep starts, and that much noise gets into the response
     l_eff = min(n_fft, int((st.length_s + st.tail_s + 2.0) * fs))
     full = np.sqrt(l_eff / max(len(r), 1))
     X = np.fft.rfft(sw, n_fft); N = np.fft.rfft(y)
@@ -256,7 +256,7 @@ def noise_spectrum(rec: np.ndarray, st: SweepSettings, cal=None):
     band = (f >= st.f1) & (f <= st.f2)
     H = np.full(len(f), 1e-9 + 0j)
     H[band] = N[band] / (np.abs(X[band]) + 1e-12)
-    # шум без окна ИХ: учитываем, что окно ИХ (left+right) режет шум по времени
+    # noise without the impulse window: account for the window (left+right) cutting the noise in time
     keep_frac = (st.ir_left_ms + st.ir_right_ms) / 1000 / (n_fft / fs)
     H *= np.sqrt(max(keep_frac, 1e-3)) * full
     fo = out_grid()
@@ -267,10 +267,10 @@ def noise_spectrum(rec: np.ndarray, st: SweepSettings, cal=None):
     return fo, Hc
 
 
-# ---------------------------------------------------------------- калибровка
+# ---------------------------------------------------------------- calibration
 class Calibration:
-    """Файл калибровки UMIK-1/UMIK-2 (и любой «частота дБ [фаза]»).
-    Строка вида "Sens Factor =-1.23dB, SERNO: 7012345" сохраняется как справка."""
+    """Calibration file of a UMIK-1/UMIK-2 (and any "frequency dB [phase]" file).
+    A line like "Sens Factor =-1.23dB, SERNO: 7012345" is kept for reference."""
 
     def __init__(self, freq, db, phase=None, sens=None, name=""):
         self.freq, self.db, self.phase, self.sens, self.name = freq, db, phase, sens, name
@@ -307,7 +307,7 @@ class Calibration:
         return 10 ** (db / 20) * np.exp(1j * np.deg2rad(ph))
 
 
-# ---------------------------------------------------------------- в Measurement
+# ---------------------------------------------------------------- to Measurement
 def to_measurement(mid, name, fo, H, st: SweepSettings, t_ref, extra=None) -> Measurement:
     meta = dict(origin="builtin", sweep_dbfs=st.level_dbfs, fs=st.fs, f1=st.f1, f2=st.f2,
                 timing_ref="acoustic" if t_ref is not None else "none", has_phase=True,

@@ -1,4 +1,4 @@
-"""Проверки замеров перед оптимизацией."""
+"""Checks of the measurements before a run."""
 from __future__ import annotations
 
 import numpy as np
@@ -17,7 +17,7 @@ def band_levels(m, bands=BANDS):
 
 
 def run(project) -> list[dict]:
-    """Возвращает список {'level': 'ok'|'warn'|'error', 'title', 'text'}."""
+    """Returns a list of {'level': 'ok'|'warn'|'error', 'title', 'text'}."""
     items = []
     act = [m for m in project.measurements if not m.excluded]
     if not act:
@@ -72,7 +72,7 @@ def run(project) -> list[dict]:
                                       text="На главном месте " + "; ".join(big) +
                                            ". Оптимизатор будет компенсировать это срезами; лучше выровнять уровни сабов до замеров (окно «Общий уровень сабов» на первой вкладке)."))
 
-    # проверка суммы: общий замер vs расчётная сумма отдельных
+    # check of the sum: the common measurement against the computed sum of the separate ones
     for p in project.positions:
         msum = project.find(p["id"], "sum")
         parts = [project.find(p["id"], f"sub:{s['id']}") for s in subs]
@@ -89,7 +89,7 @@ def run(project) -> list[dict]:
                                     "Оптимизация на таких данных промахнётся.")
                                    + (f" Сдвиг уровня {off:+.1f} дБ." if abs(off) > 1 else "")))
 
-    # какая точка ближе к какому сабу (по задержке из заголовка REW)
+    # which position is closer to which sub (by the delay in the REW header)
     if len(subs) >= 2:
         rows = []
         for p in project.positions:
@@ -120,7 +120,7 @@ def _band_db(m, fc):
 
 
 def noise_check(act, min_snr=15.0) -> list[dict]:
-    """Запас сигнал/шум: замеры против замера тишины (RTA без сигнала, источник «Шум помещения»)."""
+    """Signal to noise: the measurements against a measurement of silence (RTA without a signal, source "Room noise")."""
     noise = [m for m in act if m.source == "noise"]
     if not noise:
         return [dict(level="ok", title="Проверка шумами не выполнялась",

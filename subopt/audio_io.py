@@ -1,10 +1,10 @@
-"""Звуковая карта: воспроизведение стимула и запись микрофона.
+"""Sound card: playing the stimulus and recording the microphone.
 
-Модуль sounddevice (PortAudio) загружается только при включённом доступе к оборудованию.
-Он не выходит в сеть и не требует прав администратора: Windows разрешает программам
-открывать микрофон (Параметры → Конфиденциальность → Микрофон).
+The sounddevice module (PortAudio) is loaded only when access to the hardware is allowed.
+It does not use the network and needs no administrator rights: Windows lets programs
+open the microphone (Settings → Privacy → Microphone).
 
-Также здесь симулятор комнаты — им проверяются замеры и фидбэк без оборудования.
+The room simulator is here too: it is used to check measurements and feedback without hardware.
 """
 from __future__ import annotations
 
@@ -17,14 +17,14 @@ from .measure import MAX_LEVEL_DBFS
 from .levels import METER
 
 
-TAP = None      # функция (отсчёты, частота): SPL-метр слушает микрофон и во время свипа
+TAP = None      # a function (samples, rate): the SPL meter listens to the microphone during a sweep too
 
 
 def _tap(x, fs):
     if TAP is not None:
         try:
             TAP(x, fs)
-        except Exception:      # noqa: BLE001 — показания не должны мешать записи
+        except Exception:      # noqa: BLE001 — the readings must not disturb the recording
             pass
 
 
@@ -34,7 +34,7 @@ class AudioError(Exception):
 
 def _sd():
     try:
-        import sounddevice as sd       # noqa: PLC0415 — загружаем только по требованию
+        import sounddevice as sd       # noqa: PLC0415 — loaded only on demand
     except Exception as e:             # noqa: BLE001
         raise AudioError("не установлен модуль sounddevice (pip install sounddevice) "
                          f"или в системе нет PortAudio: {e}") from e
@@ -42,23 +42,23 @@ def _sd():
 
 
 def wasapi(sd, dev, exclusive=False, out=False):
-    """Настройки потока для WASAPI; для остальных способов вывода — None. Монопольный режим бывает только здесь."""
+    """Stream settings for WASAPI; None for the other audio APIs. Exclusive mode exists only here."""
     try:
         d = sd.query_devices(dev, "output" if out else "input"); is_w = "WASAPI" in sd.query_hostapis(d["hostapi"])["name"]
         if not is_w:
             return None
-        return sd.WasapiSettings(exclusive=True) if exclusive else sd.WasapiSettings(auto_convert=True)      # общий режим: Windows сама подгонит частоту
-    except Exception:              # noqa: BLE001 — старый PortAudio или не Windows
+        return sd.WasapiSettings(exclusive=True) if exclusive else sd.WasapiSettings(auto_convert=True)      # shared mode: Windows adjusts the rate itself
+    except Exception:              # noqa: BLE001 — an old PortAudio or not Windows
         return None
 
 
 def label(d, devs):
-    """Имя устройства для списка. Windows показывает одну карту несколько раз, по разу на каждый способ вывода."""
+    """Device name for the list. Windows shows one card several times, once for each audio API."""
     return f"{d['name']} · {d['api']}" if len({x["api"] for x in devs}) > 1 else d["name"]
 
 
 def find(devs, text, need):
-    """Номер устройства по строке из списка; старые настройки хранят имя без способа вывода."""
+    """Device number from a line of the list; old settings keep the name without the audio API."""
     return next((d["index"] for d in devs if d[need] > 0 and label(d, devs) == text), next((d["index"] for d in devs if d[need] > 0 and d["name"] in (text, text.rsplit(" · ", 1)[0])), None))
 
 
@@ -66,9 +66,9 @@ EXCLUSIVE_FAIL = "монопольный режим не включился: у�
 
 
 class SoundCard:
-    """Вход и выход могут быть разными устройствами (UMIK — отдельная USB-карта).
-    Два независимых потока: момент их старта не совпадает, но это не важно —
-    время отсчитывается от акустической опоры внутри той же записи."""
+    """Input and output may be different devices (a UMIK is a separate USB card).
+    Two independent streams: they do not start at the same moment, but that does not matter,
+    because time is counted from the acoustic reference inside the same recording."""
 
     name = "soundcard"
 
@@ -133,7 +133,7 @@ class SoundCard:
                 st["err"] = "недогрузка выходного буфера (щелчки в сигнале)"
 
         n_in = max(ch + 1, 1); xi, xo = wasapi(sd, self.in_dev, self.exclusive), wasapi(sd, self.out_dev, self.exclusive, True); started = False
-        if self.exclusive and xi:                    # монопольно устройство открывается только со своим числом каналов
+        if self.exclusive and xi:                    # in exclusive mode a device opens only with its own number of channels
             n_in = max(n_in, int(sd.query_devices(self.in_dev, "input")["max_input_channels"]))
         try:
             with sd.InputStream(device=self.in_dev, channels=n_in, samplerate=fs, dtype="float32", callback=cb_in, extra_settings=xi):
@@ -149,7 +149,7 @@ class SoundCard:
                     time.sleep(0.05)
         except AudioError:
             raise
-        except Exception as e:          # noqa: BLE001 — ошибки PortAudio показываем пользователю
+        except Exception as e:          # noqa: BLE001 — PortAudio errors are shown to the user
             if self.exclusive and (xi or xo) and not started:
                 if self.ask is not None and self.ask(f"{EXCLUSIVE_FAIL}.\n\n{e}\n\nПродолжить в общем режиме?"):
                     self.exclusive = False; return self.playrec(stim, fs, extra_s)
@@ -158,11 +158,11 @@ class SoundCard:
         self.progress = 1.0
         if st["err"]:
             raise AudioError(st["err"] + " — повторите замер, закройте другие аудиопрограммы")
-        return rec[int(0.3 * fs):]      # убираем запись до старта выхода (примерно)
+        return rec[int(0.3 * fs):]      # drop the recording made before the output started (approximately)
 
 
 class MicStream:
-    """Непрерывное чтение микрофона для SPL-метра. Ничего не пишет на диск."""
+    """Continuous reading of the microphone for the SPL meter. Writes nothing to disk."""
 
     def __init__(self, dev=None, channel=0, fs=48000, exclusive=False):
         import collections
@@ -193,12 +193,12 @@ class MicStream:
 
 
 class Generator:
-    """Непрерывный сигнал на один канал: тон, розовый шум или свип по кругу. Уровень и частота меняются плавно, без щелчков."""
+    """A continuous signal on one channel: a tone, pink noise or a looping sweep. Level and frequency change smoothly, without clicks."""
 
     def __init__(self, out_dev, n_out, channel, fs=48000, sim=False, exclusive=False):
         self.fs, self.ch, self.n_out = fs, channel, n_out
         self.kind, self.freq, self.f1, self.f2, self.T = "tone", 40.0, 15.0, 120.0, 10.0
-        self.level = -30.0; self.on = False                    # on=False — плавная тишина, поток работает
+        self.level = -30.0; self.on = False                    # on=False: smooth silence, the stream keeps running
         self.g = 0.0; self.fc = None; self.ph = 0.0; self.pos = 0.0; self.rng = np.random.default_rng(); self.err = None; self.stream = None
         if sim:
             return
@@ -214,7 +214,7 @@ class Generator:
             raise AudioError(EXCLUSIVE_FAIL if exclusive else f"ошибка звуковой карты: {e}") from e
 
     def now(self):
-        """Частота, которая звучит сейчас (для тона и свипа)."""
+        """The frequency playing now (for a tone and a sweep)."""
         return self.f1 * (self.f2 / self.f1) ** (self.pos / self.T) if self.kind == "sweep" else self.freq
 
     def block(self, n):
@@ -235,7 +235,7 @@ class Generator:
     def _pink(self, n):
         if getattr(self, "_nb", None) is None or self._nk != (self.f1, self.f2):
             N = 1 << 19; f = np.fft.rfftfreq(N, 1 / self.fs); z = np.where((f >= self.f1) & (f <= self.f2), 1 / np.sqrt(np.maximum(f, 1)), 0)
-            y = np.fft.irfft(np.fft.rfft(self.rng.standard_normal(N)) * z, N)      # кусок 11 с, замкнут в кольцо без стыка
+            y = np.fft.irfft(np.fft.rfft(self.rng.standard_normal(N)) * z, N)      # an 11 s piece, looped without a seam
             self._nb = y / (np.max(np.abs(y)) + 1e-12); self._nk = (self.f1, self.f2); self._ni = 0
         i = (self._ni + np.arange(n)) % len(self._nb); self._ni = int(i[-1]) + 1
         return self._nb[i]
@@ -251,7 +251,7 @@ class Generator:
 
 
 class Monitor:
-    """Постоянный индикатор уровня микрофона (только по кнопке «Монитор»). Ничего не записывает."""
+    """A permanent microphone level indicator (only with the Monitor button). Records nothing."""
 
     def __init__(self):
         self.stream = None
@@ -286,10 +286,10 @@ class Monitor:
         return self.stream is not None
 
 
-# ---------------------------------------------------------------- симулятор
+# ---------------------------------------------------------------- simulator
 class SimRoom:
-    """Комната «в компьютере»: выходной канал → (miniDSP) → саб → микрофон.
-    routes: канал -> список (H(f) функция, output miniDSP или None)."""
+    """A room "inside the computer": output channel → (miniDSP) → sub → microphone.
+    routes: channel -> list of (H(f) function, miniDSP output or None)."""
 
     name = "sim"
 
@@ -320,7 +320,7 @@ class SimRoom:
         N = 1 << int(np.ceil(np.log2(n + fs)))
         f = np.fft.rfftfreq(N, 1 / fs)
         Y = np.zeros(len(f), complex)
-        # задержка карты немного «плавает» от запуска к запуску — опора это компенсирует
+        # the latency of the card drifts a little from run to run; the reference compensates for it
         lat = (self.latency + self.rng.uniform(-3, 3)) / 1000
         for ch, routes in self.routes.items():
             X = np.fft.rfft(stim[:, ch], N)
@@ -336,7 +336,7 @@ class SimRoom:
                 Y += X * G
         y = np.fft.irfft(Y, N)[:n]
         y += self.rng.standard_normal(n) * 10 ** (self.noise / 20)
-        # индикатор уровня: «проигрываем» запись в прошлое, как будто она шла в реальном времени
+        # level indicator: "play" the recording into the past as if it went in real time
         blk = int(0.05 * fs); nb = n // blk; now = time.time()
         for b in range(0, nb, 2):
             seg = y[b * blk:(b + 1) * blk]
