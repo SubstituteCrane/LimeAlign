@@ -1,0 +1,258 @@
+"""Проект: сабы, точки, замеры, ограничения, сценарии, история. Хранится одним файлом .subopt (gzip + JSON)."""
+from __future__ import annotations
+
+import copy
+import gzip
+import json
+import time
+from dataclasses import asdict, fields, replace
+
+from .rew_io import Measurement, load_measurement
+from .naming import recognize, DEFAULT_TEMPLATE
+from .optimizer import SubConstraint, OptSettings, lt_gain
+from .i18n import t2
+
+COLORS = ["#5aa9ff", "#f5a04a", "#7ee2a0", "#d68cff", "#ff8a8a", "#f5e06a"]
+FORMAT = "subopt-project"
+VERSION = 1
+HISTORY_LIMIT = 15
+
+
+class Project:
+    def __init__(self):
+        self.name = t2("Новый проект", "New project")
+        self.subs = [dict(id="s1", name=t2("Саб 1", "Sub 1"), output="Output 1", color=COLORS[0]),
+                     dict(id="s2", name=t2("Саб 2", "Sub 2"), output="Output 2", color=COLORS[1])]
+        self.positions = []            # dict(id, name, mlp)
+        self.measurements: list[Measurement] = []
+        self.constraints = {"s1": SubConstraint(), "s2": SubConstraint()}
+        self.settings = OptSettings()
+        self.template = DEFAULT_TEMPLATE
+        self.scenarios = []            # dict(name, mode, mode_title, params, metrics, settings, created)
+        self.selected = None
+        self.profiles = {}             # sub_id -> dict
+        self.history = []              # dict(time, label, data)
+        self.trim = {}                 # sub_id -> дБ: выравнивание уровней на выходе DSP, прибавляется при загрузке
+        self.matched = None            # как выравнивали: dict(mode, gains, in_dsp)
+        self._n = 0
+        self.mlp_user = False          # MLP выбран пользователем вручную
+
+    # ---------- справочники ----------
+    def sub(self, sid):
+        return next((s for s in self.subs if s["id"] == sid), None)
+
+    def pos(self, pid):
+        return next((p for p in self.positions if p["id"] == pid), None)
+
+    def mlp_id(self):
+        p = next((p for p in self.positions if p.get("mlp")), None)
+        return p["id"] if p else None
+
+    def set_mlp(self, pid, user=False):
+        if user:
+            self.mlp_user = True
+        for p in self.positions:
+            p["mlp"] = p["id"] == pid
+            if p["mlp"]:
+                p.pop("extra", None)
+
+    def add_sub(self, name=None):
+        k = 1
+        while any(s["id"] == f"s{k}" for s in self.subs):
+            k += 1
+        sid = f"s{k}"
+        self.subs.append(dict(id=sid, name=name or f"{t2('Саб', 'Sub')} {k}", output=f"Output {len(self.subs) + 1}",
+                              color=COLORS[(k - 1) % len(COLORS)]))
+        self.constraints[sid] = SubConstraint()
+        return sid
+
+    def remove_sub(self, sid):
+        self.subs = [s for s in self.subs if s["id"] != sid]
+        self.constraints.pop(sid, None); self.trim.pop(sid, None)
+        for m in self.measurements:
+            if m.source and m.source.endswith(":" + sid):
+                m.source = None
+
+    def ensure_pos(self, num: int):
+        pid = f"p{num}"
+        if not self.pos(pid):
+            self.positions.append(dict(id=pid, name=f"P{num}", mlp=False))
+            self.positions.sort(key=lambda p: int(p["id"][1:]) if p["id"][1:].isdigit() else 999)
+            if not self.mlp_user or not self.mlp_id():
+                self.set_mlp(self.positions[0]["id"])
+        return pid
+
+    def add_position(self):
+        k = 1
+        while self.pos(f"p{k}"):
+            k += 1
+        return self.ensure_pos(k)
+
+    def remove_position(self, pid):
+        self.positions = [p for p in self.positions if p["id"] != pid]
+        for m in self.measurements:
+            if m.pos == pid:
+                m.pos = None
+        if self.positions and not self.mlp_id():
+            self.set_mlp(self.positions[0]["id"])
+
+    def swap_positions(self, a, b):
+        for m in self.measurements:
+            if m.pos == a:
+                m.pos = b
+            elif m.pos == b:
+                m.pos = a
+
+    # ---------- замеры ----------
+    def add_files(self, paths):
+        added, errors = [], []
+        for p in paths:
+            self._n += 1
+            try:
+                m = load_measurement(p, f"m{self._n}")
+            except Exception as e:      # noqa: BLE001 — показать пользователю причину
+                errors.append(f"{p}: {e}")
+                continue
+            self.measurements.append(m); added.append(m)
+            self.label(m)
+        return added, errors
+
+    def label(self, m: Measurement):
+        r = recognize(m.filename, self.template, [s["id"] for s in self.subs], [s["name"] for s in self.subs])
+        m.pos = self.ensure_pos(r["p"]) if r["p"] else None
+        m.source = r["source"]
+        m.meta["confidence"] = r["confidence"]
+        m.auto = True
+
+    def relabel_all(self):
+        for m in self.measurements:
+            if m.auto:
+                self.label(m)
+
+    def find(self, pid, source):
+        return next((m for m in self.measurements
+                     if not m.excluded and m.pos == pid and m.source == source), None)
+
+    def opt_inputs(self):
+        """Точки, где есть замеры всех сабов, и словарь (точка, саб) -> замер. Дополнительные точки карты — только при расчёте зоны."""
+        mp, pids = {}, []
+        for p in self.positions:
+            if p.get("extra") and not p.get("mlp") and not self.settings.use_zone:
+                continue
+            row = {s["id"]: self.find(p["id"], f"sub:{s['id']}") for s in self.subs}
+            if all(row.values()):
+                pids.append(p["id"])
+                for sid, m in row.items():
+                    mp[(p["id"], sid)] = m
+        return pids, mp
+
+    def cons_list(self):
+        """Действующие ограничения по порядку сабов: для Generic EQ — урезанные до возможностей устройства."""
+        from . import device
+        cons = [self.constraints[s["id"]] for s in self.subs]
+        cons = [c if s.get("sealed") or not c.lt else replace(c, lt=None) for s, c in zip(self.subs, cons)]     # LT — только закрытому ящику
+        dev = device.active(self.settings)
+        return [device.limit(c, dev, self.settings) for c in cons] if dev else cons
+
+    def with_trim(self, params):
+        """Параметры для записи в DSP: gain сценария + выравнивание уровней сабов − запас под Linkwitz transform (один на всех)."""
+        h = self.room()
+        return [dict(q, trim=self.trim.get(s["id"], 0.0), gain_db=round(float(q.get("gain_db", 0.0)) + self.trim.get(s["id"], 0.0) - h, 2))
+                for s, q in zip(self.subs, params)]
+
+    def room(self):
+        """На сколько опустить все сабы, чтобы подъём Linkwitz transform не упёрся в цифровой предел."""
+        return round(max([lt_gain(c) for c in self.cons_list()] or [0.0]), 1) if self.settings.room_db else 0.0
+
+    # ---------- сохранение ----------
+    def to_dict(self, with_history=True):
+        d = dict(format=FORMAT, version=VERSION, name=self.name, subs=self.subs, positions=self.positions,
+                 measurements=[m.to_dict() for m in self.measurements],
+                 constraints={k: asdict(v) for k, v in self.constraints.items()},
+                 settings=asdict(self.settings), template=self.template,
+                 scenarios=self.scenarios, selected=self.selected, profiles=self.profiles, n=self._n, mlp_user=self.mlp_user,
+                 trim=self.trim, matched=self.matched)
+        if with_history:
+            d["history"] = self.history
+        return d
+
+    @staticmethod
+    def from_dict(d) -> "Project":
+        if d.get("format") != FORMAT:
+            raise ValueError("это не файл проекта Lime Align")
+        p = Project()
+        p.name = d.get("name", p.name); p.subs = d["subs"]; p.positions = d["positions"]
+        p.measurements = [Measurement.from_dict(x) for x in d["measurements"]]
+        cn = {f.name for f in fields(SubConstraint)}; sn = {f.name for f in fields(OptSettings)}
+        p.constraints = {k: SubConstraint(**{a: b for a, b in v.items() if a in cn}) for k, v in d["constraints"].items()}
+        p.settings = OptSettings(**{a: b for a, b in d["settings"].items() if a in sn})
+        p.template = d.get("template", DEFAULT_TEMPLATE)
+        p.scenarios = d.get("scenarios", []); p.selected = d.get("selected")
+        p.profiles = d.get("profiles", {}); p.history = d.get("history", []); p._n = d.get("n", len(p.measurements))
+        p.mlp_user = d.get("mlp_user", False)
+        p.trim = d.get("trim") or {}; p.matched = d.get("matched")
+        for sc in p.scenarios:
+            for prm in sc["params"]:
+                prm["allpass"] = [tuple(x) for x in prm["allpass"]]
+                prm["peq"] = [tuple(x) for x in prm["peq"]]
+                if prm.get("common"):
+                    prm["common"] = {k: [tuple(x) for x in v] for k, v in prm["common"].items()}
+        return p
+
+    def save(self, path):
+        data = json.dumps(self.to_dict(), ensure_ascii=False).encode("utf-8")
+        with gzip.open(path, "wb") as fh:
+            fh.write(data)
+
+    @staticmethod
+    def load(path) -> "Project":
+        with gzip.open(path, "rb") as fh:
+            return Project.from_dict(json.loads(fh.read().decode("utf-8")))
+
+    # ---------- шаблон настроек (без замеров) ----------
+    def to_template(self, hardware=None) -> dict:
+        return dict(format="limealign-template", version=1, subs=copy.deepcopy(self.subs),
+                    positions=[dict(id=p["id"], name=p["name"], mlp=p.get("mlp", False)) for p in self.positions],
+                    constraints={k: asdict(v) for k, v in self.constraints.items()},
+                    settings=asdict(self.settings), template=self.template, hardware=hardware)
+
+    def apply_template(self, d: dict):
+        """Применить шаблон: сабы (имена, выходы, входы miniDSP), точки, ограничения, настройки.
+        Замеры проекта не трогаются; сабы и точки, на которые ссылаются замеры, не удаляются."""
+        if d.get("format") not in ("limealign-template", "sublime-template"):
+            raise ValueError("это не файл шаблона Lime Align")
+        for i, sd in enumerate(d.get("subs", [])):
+            cur = self.sub(sd["id"])
+            if cur is None:
+                self.subs.append(dict(sd))
+            else:
+                cur.update({k: v for k, v in sd.items() if k != "id"})
+        for pd in d.get("positions", []):
+            cur = self.pos(pd["id"])
+            if cur is None:
+                self.positions.append(dict(pd))
+            else:
+                cur["name"] = pd["name"]
+        if any(p.get("mlp") for p in d.get("positions", [])):
+            self.set_mlp(next(p["id"] for p in d["positions"] if p.get("mlp")), user=True)
+        names = {f.name for f in fields(SubConstraint)}
+        for k, v in d.get("constraints", {}).items():
+            self.constraints[k] = SubConstraint(**{a: b for a, b in v.items() if a in names})
+        for sb in self.subs:
+            self.constraints.setdefault(sb["id"], SubConstraint())
+        names = {f.name for f in fields(OptSettings)}
+        self.settings = OptSettings(**{a: b for a, b in d.get("settings", {}).items() if a in names})
+        self.template = d.get("template", self.template)
+        return d.get("hardware")
+
+    # ---------- история ----------
+    def snapshot(self, label):
+        self.history.append(dict(time=time.strftime("%d.%m %H:%M"), label=label,
+                                 data=copy.deepcopy(self.to_dict(with_history=False))))
+        self.history = self.history[-HISTORY_LIMIT:]
+
+    def restore(self, idx) -> "Project":
+        h = self.history[idx]
+        p = Project.from_dict(h["data"])
+        p.history = self.history
+        return p
