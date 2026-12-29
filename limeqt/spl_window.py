@@ -1,4 +1,4 @@
-"""SPL-метр: отдельное окно поверх программы. Показывает, что приходит на микрофон, прямо сейчас."""
+"""SPL meter: a separate window on top of the program. Shows what reaches the microphone right now."""
 from __future__ import annotations
 
 import collections
@@ -17,7 +17,7 @@ from .base import t, label, button, row, check, num, combo, frame, Segments, Cha
 
 
 class Bar(W.QWidget):
-    """Полоса уровня с отметкой максимума."""
+    """Level bar with a mark of the maximum."""
 
     def __init__(self):
         super().__init__(); self.setFixedHeight(14); self.v = self.m = None; self.lo, self.hi = 30.0, 120.0
@@ -42,7 +42,7 @@ class SplWindow(W.QDialog):
         self.app = app; self.cfg = app.cfg; self.setWindowTitle(t("SPL-метр · ", "SPL meter · ") + B.APP); self.setObjectName("page"); self.resize(860, 560)
         self.stream = None; self.eng = None; self.q = collections.deque(maxlen=600); self.w8, self.tau = "C", "S"; self.k = 0
         v = W.QVBoxLayout(self); v.setContentsMargins(12, 12, 12, 12); v.setSpacing(8)
-        # --- доступ
+        # --- access
         self.gate, g = frame(); g.addWidget(label(t("Доступ к микрофону пока выключен. Метр только показывает уровень и ничего не записывает на диск.",
                                                     "Microphone access is off. The meter only shows the level and writes nothing to disk."), wrap=True))
         g.addLayout(row(button(t("Включить микрофон", "Turn the microphone on"), self.allow, "go"), None)); v.addWidget(self.gate)
@@ -80,7 +80,7 @@ class SplWindow(W.QDialog):
         self.tm = QtCore.QTimer(self, interval=50); self.tm.timeout.connect(self.tick); app.job.busy_changed.connect(self.job_changed)
         self.view()
 
-    # ---- микрофон
+    # ---- microphone
     def set_top(self, on):
         vis = self.isVisible(); self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, on); self.cfg.flags["spl_top"] = bool(on); self.cfg.save()
         if vis:
@@ -129,7 +129,7 @@ class SplWindow(W.QDialog):
             self.q.append(np.asarray(x, np.float32))
 
     def job_changed(self, on):
-        """Во время свипа микрофон открывает замер, метр слушает его же отсчёты."""
+        """During a sweep the microphone is opened by the measurement, and the meter listens to the same samples."""
         if not self.isVisible() or self.stream == "sim" or not self.app.job.mic:
             return
         if on:
@@ -144,7 +144,7 @@ class SplWindow(W.QDialog):
     def reject(self):
         self.close()
 
-    # ---- показания
+    # ---- readings
     def pick(self, a, k):
         setattr(self, a, k)
 

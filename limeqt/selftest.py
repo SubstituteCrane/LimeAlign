@@ -1,4 +1,4 @@
-"""Самопроверка собранной программы: limealign --selftest [файл отчёта]. Звук не играет, железо не трогает, настройки пользователя не меняет."""
+"""Self-test of the built program: limealign --selftest [report file]. No sound, no hardware, user settings stay as they are."""
 from __future__ import annotations
 
 import os
@@ -55,13 +55,18 @@ def run(args):
                 if len(M.Project.load(p).scenarios) != 2:
                     raise RuntimeError("project was not saved")
             w.replacing = True; w.close()
+        if getattr(sys, "frozen", False):
+            from .guide import license_files
+            n = len(license_files()); say(f"license texts: {n}")
+            if n < 10:
+                raise RuntimeError("license texts are missing")
         say("OK"); code = 0
-    except Exception:                           # noqa: BLE001 — весь смысл в отчёте
+    except Exception:                           # noqa: BLE001 — the report is the whole point
         say(traceback.format_exc()); say("FAILED")
     text = "\n".join(out) + "\n"
     if args:
         with open(args[0], "w", encoding="utf-8") as fh:
             fh.write(text)
-    if sys.stdout is not None:                  # у оконной программы в Windows его нет
+    if sys.stdout is not None:                  # a windowed program in Windows does not have it
         print(text, flush=True)
     return code

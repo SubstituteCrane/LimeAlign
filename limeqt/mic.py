@@ -1,4 +1,4 @@
-"""Страница «Микрофон»: встроенные замеры и профиль сабов в ближнем поле."""
+"""Microphone page: built-in measurements and the near-field profile of the subs."""
 from __future__ import annotations
 
 import numpy as np
@@ -68,10 +68,10 @@ class MicPage(DockPage):
             have = any(self.near_files(s["id"])); a = button(t("Проверить корпус", "Check the box") if sealed else t("Найти настройку порта", "Find the port tuning"), lambda s=s: self.analyze(s)); a.setEnabled(have); self.nf.addWidget(a, r, 3)
             x = t(f"Порт {pr['fb']:.0f} Гц: сабсоник {pr['subsonic_hz']:g} Гц, без подъёмов ниже {pr['noboost_below']:g} Гц", f"Port {pr['fb']:.0f} Hz: subsonic {pr['subsonic_hz']:g} Hz, no boost below {pr['noboost_below']:g} Hz") if pr.get("fb") and not sealed else ("" if have else t("нужен замер", "needs a measurement"))
             x = self.box_text(pr["box"]) if sealed and pr.get("box") else x; lt = self.p.constraints[s["id"]].lt if sealed else None; x += (("  ·  " if x else "") + f"Linkwitz {lt[0]:g} → {lt[2]:g} " + t("Гц", "Hz")) if lt else ""
-            self.nf.addWidget(label(x, "muted"), r, 4); b = button(t("В пределы", "Apply to limits"), lambda s=s: self.apply(s)); b.setEnabled(bool(pr.get("fb")) and not sealed); b.setVisible(not sealed); self.nf.addWidget(b, r, 5); b = button("Linkwitz transform", lambda s=s: self.linkwitz(s), tip=t("Продлить бас закрытого саба вниз", "Extend a sealed sub lower") if sealed else t("Только для закрытого саба. Отметьте «Закрытый» у саба на странице «Замеры».", "Only for a sealed sub. Tick Sealed at the sub on the Measurements page.")); b.setEnabled(sealed); self.nf.addWidget(b, r, 6); self.nf.setColumnStretch(4, 1)
+            self.nf.addWidget(label(x, "muted"), r, 4); b = button(t("В пределы", "Apply to limits"), lambda s=s: self.apply(s)); b.setEnabled(bool(pr.get("fb")) and not sealed); self.nf.addWidget(b, r, 5); b.setVisible(not sealed); b = button("Linkwitz transform", lambda s=s: self.linkwitz(s), tip=t("Продлить бас закрытого саба вниз", "Extend a sealed sub lower") if sealed else t("Только для закрытого саба. Отметьте «Закрытый» у саба на странице «Замеры».", "Only for a sealed sub. Tick Sealed at the sub on the Measurements page.")); b.setEnabled(sealed); self.nf.addWidget(b, r, 6); self.nf.setColumnStretch(4, 1)
         self.draw()
 
-    # ---- замеры
+    # ---- measurements
     def one(self, source, sid):
         if not self.app.need_hw():
             return
@@ -151,7 +151,7 @@ class MicPage(DockPage):
             self.app.changed(t("Замер шума", "Noise measurement")); self.res.setText(t("Замер шума сохранён, проверка в «Советах».", "Noise saved; see the check in Advice.")); self.res.setStyleSheet("")
         self.app.job.start(work, done)
 
-    # ---- профиль
+    # ---- profile
     def near_files(self, sid):
         f = lambda k: next((m for m in reversed(self.p.measurements) if m.source == f"nf_{k}:{sid}" and not m.excluded), None); return f("cone"), f("port")
 

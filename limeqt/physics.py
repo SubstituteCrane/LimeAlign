@@ -1,4 +1,4 @@
-"""«Физика сабов»: оглавление, поиск, статьи, свои схемы и два калькулятора. Всё внутри программы, сеть не нужна."""
+"""Bass physics: contents, search, articles, own drawings and two calculators. Everything is inside the program, no network needed."""
 from __future__ import annotations
 
 import html
@@ -16,7 +16,7 @@ C = 343.0
 
 
 class Fig(W.QWidget):
-    """Схема, нарисованная по формулам. Цвета берутся из темы."""
+    """A drawing made from formulas. The colours come from the theme."""
     H = dict(modes=250, sum=230, tools=230, place=210, box=240, xover=240)
 
     def __init__(self, name):
@@ -25,7 +25,7 @@ class Fig(W.QWidget):
     def paintEvent(self, _e):
         p = QtGui.QPainter(self); p.setRenderHint(p.RenderHint.Antialiasing); p.setPen(Qt.PenStyle.NoPen); p.setBrush(QtGui.QColor(B.FIELD)); p.drawRoundedRect(QtCore.QRectF(self.rect()), 6, 6); getattr(self, "f_" + self.name)(p); p.end()
 
-    # ---- общее для графиков
+    # ---- common to the charts
     def axes(self, p, x0, x1, y0, y1, xt, yt, xl="", yl="", logx=False):
         r = QtCore.QRectF(52, 14, self.width() - 70, self.height() - 52); lx = (lambda v: np.log10(v)) if logx else (lambda v: np.asarray(v, float)); a, b = lx(x0), lx(x1)
         self.X = lambda v: r.left() + (lx(v) - a) / (b - a) * r.width(); self.Y = lambda v: r.bottom() - (np.asarray(v, float) - y0) / (y1 - y0) * r.height(); self.r = r
@@ -39,11 +39,11 @@ class Fig(W.QWidget):
         p.save(); p.setClipRect(self.r.adjusted(0, -1, 0, 1)); p.setPen(QtGui.QPen(QtGui.QColor(col), w, Qt.PenStyle.DashLine if dash else Qt.PenStyle.SolidLine)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(float(a), float(b)) for a, b in zip(self.X(x), self.Y(y))])); p.restore()
 
     def legend(self, p, items, right=False, bottom=False):
-        w = max(p.fontMetrics().horizontalAdvance(n) for n, _c in items) + 34; h = 18 * len(items) + 8; x = self.r.right() - w - 8 if right else self.r.left() + 8; y = self.r.bottom() - h - 6 if bottom else self.r.top() + 6; bg = QtGui.QColor(B.PANEL); bg.setAlpha(225); p.setPen(Qt.PenStyle.NoPen); p.setBrush(bg); p.drawRoundedRect(QtCore.QRectF(x, y, w, h), 5, 5)
-        for i, (n, c) in enumerate(items):
-            p.setPen(QtGui.QPen(QtGui.QColor(c), 3)); p.drawLine(QtCore.QPointF(x + 8, y + 13 + 18 * i), QtCore.QPointF(x + 22, y + 13 + 18 * i)); p.setPen(QtGui.QColor(B.FG)); p.drawText(QtCore.QRectF(x + 28, y + 4 + 18 * i, w, 18), Qt.AlignmentFlag.AlignVCenter, n)
+        w = max(p.fontMetrics().horizontalAdvance(i[0]) for i in items) + 30; h = 18 * len(items) + 8; x = self.r.right() - w - 8 if right else self.r.left() + 8; y = self.r.bottom() - h - 6 if bottom else self.r.top() + 6; bg = QtGui.QColor(B.PANEL); bg.setAlpha(225); p.setPen(Qt.PenStyle.NoPen); p.setBrush(bg); p.drawRoundedRect(QtCore.QRectF(x, y, w, h), 5, 5)
+        for i, (n, c, *dash) in enumerate(items):
+            B.draw_mark(p, QtCore.QRectF(x + 8, y + 8 + 18 * i, 10, 10), c, bool(dash and dash[0])); p.setPen(QtGui.QColor(B.FG)); p.drawText(QtCore.QRectF(x + 24, y + 4 + 18 * i, w, 18), Qt.AlignmentFlag.AlignVCenter, n)
 
-    # ---- схемы
+    # ---- drawings
     def f_modes(self, p):
         x = np.linspace(0, 1, 200); self.axes(p, 0, 1, 0, 1.08, [(0, t("стена", "wall")), (0.25, "1/4"), (1 / 3, "1/3"), (0.5, "1/2"), (0.75, "3/4"), (1, t("стена", "wall"))], [(0, t("тихо", "quiet")), (1, t("громко", "loud"))], t("Место вдоль комнаты", "Place along the room"))
         for n in (3, 2, 1):
@@ -69,7 +69,7 @@ class Fig(W.QWidget):
     def f_xover(self, p):
         f = np.geomspace(25, 250, 400); s = 1j * f / 80; d = (s * s + np.sqrt(2) * s + 1) ** 2; lo, hi = 1 / d, s ** 4 / d; L = lambda h: 20 * np.log10(np.abs(h) + 1e-6)
         self.axes(p, 25, 250, -24, 6, [(v, str(v)) for v in (25, 40, 60, 80, 120, 200)], [(v, str(v).replace("-", "−")) for v in (0, -6, -12, -24)], t("Частота, Гц", "Frequency, Hz"), logx=True); self.line(p, f, L(lo), B.CURVES[0], 1.5, True); self.line(p, f, L(hi), B.CURVES[1], 1.5, True); self.line(p, f, L(lo + hi), B.GOOD, 2.8); self.line(p, f, L(lo * np.exp(1j * np.radians(150)) + hi), B.BAD, 2.4)
-        self.legend(p, [(t("сабы", "subs"), B.CURVES[0]), (t("колонки", "speakers"), B.CURVES[1]), (t("сумма в такт", "sum in step"), B.GOOD), (t("сумма, 150°", "sum, 150° apart"), B.BAD)], bottom=True)
+        self.legend(p, [(t("сабы", "subs"), B.CURVES[0], True), (t("колонки", "speakers"), B.CURVES[1], True), (t("сумма в такт", "sum in step"), B.GOOD), (t("сумма, 150°", "sum, 150° apart"), B.BAD)], bottom=True)
 
     def f_place(self, p):
         plans = [(t("один в углу", "one, corner"), [(0.06, 0.05)]), (t("два, середины", "two, midpoints"), [(0.5, 0.05), (0.5, 0.95)]), (t("два, четверти", "two, quarters"), [(0.25, 0.05), (0.75, 0.05)]), (t("четыре, середины", "four, midpoints"), [(0.5, 0.05), (0.5, 0.95), (0.05, 0.5), (0.95, 0.5)]), (t("четыре, углы", "four, corners"), [(0.06, 0.05), (0.94, 0.05), (0.06, 0.95), (0.94, 0.95)])]
@@ -109,7 +109,7 @@ class DistCalc(W.QWidget):
 
 
 class Sheet(W.QWidget):
-    """Лист статьи: высота всегда по содержимому, иначе в узком окне схемы и таблицы наезжали бы друг на друга."""
+    """Article sheet: its height always follows the content, otherwise in a narrow window drawings and tables would overlap."""
 
     def fit(self):
         h = self.layout().totalHeightForWidth(self.width()) if self.layout() else 0
@@ -121,7 +121,7 @@ class Sheet(W.QWidget):
 
 
 def plain(blocks):
-    """Весь текст статьи одной строкой — для поиска."""
+    """The whole text of an article as one string, for the search."""
     out = []
     for b in blocks:
         out.append(b if isinstance(b, str) else " ".join(b[1]) if b[0] == "b" else " ".join(b[1]) + " " + " ".join(" ".join(r) for r in b[2]) if b[0] == "tab" else b[2] if b[0] == "fig" else "")
@@ -142,7 +142,7 @@ class PhysicsView(W.QWidget):
         hits = []
         for k, (i, n, a, b, _g) in enumerate(self.items):
             txt = (n + " " + plain(a) + " " + plain(b)).lower().replace("ё", "е")
-            if all(re.search(r"\b" + re.escape(x), txt) for x in ws):       # слово ищется с начала: «порт» не найдёт «транспорт»
+            if all(re.search(r"\b" + re.escape(x), txt) for x in ws):       # a word is matched from its beginning: "port" does not find "transport"
                 hits.append((-sum(len(re.findall(r"\b" + re.escape(x), txt)) + 5 * (x in n.lower()) for x in ws), k, i, n))
         for _s, _k, i, n in sorted(hits):
             it = W.QListWidgetItem(n); it.setData(Qt.ItemDataRole.UserRole, i); it.setSizeHint(QtCore.QSize(0, self.toc.fontMetrics().boundingRect(0, 0, 222, 200, Qt.TextFlag.TextWordWrap, n).height() + 18)); self.toc.addItem(it)
@@ -157,7 +157,7 @@ class PhysicsView(W.QWidget):
         self.cur = i; self.find.clear(); self.filter()
 
     def rich(self, s):
-        """Текст с подсветкой найденного."""
+        """Text with the found words highlighted."""
         ws = self.words(); s = html.escape(s)
         if ws:
             c = QtGui.QColor(B.ACC); pat = "|".join(re.escape(html.escape(x)).replace("е", "[её]") for x in ws); s = re.sub(f"(?i)(?<!&)\\b({pat})", lambda m: f"<span style='background-color:{c.name()}; color:{B.BG}'>{m.group(0)}</span>", s)
@@ -190,5 +190,5 @@ class PhysicsView(W.QWidget):
 
 
 def ask(app, article, tip=None):
-    """Знак «?» на странице: открывает нужную статью."""
+    """The "?" sign on a page: opens the right article."""
     x = button("?", lambda: app.show_physics(article), tip=tip or t("Что это значит: открыть статью в «Помощи»", "What this means: open the article in Help")); x.setFixedWidth(30); return x

@@ -1,4 +1,4 @@
-"""Страница «Анализ»: импульс, водопад, спектрограмма, затухание, чёткость, групповая задержка, гармоники."""
+"""Analysis page: impulse, waterfall, spectrogram, decay, clarity, group delay, harmonics."""
 from __future__ import annotations
 
 import math
@@ -31,16 +31,16 @@ class AnalysisPage(DockPage):
         self.hv = Segments([("h", t("По гармоникам", "By harmonic")), ("thd", "THD")], "h"); self.hv.changed.connect(lambda _k: self.show_kind()); self.allsw = B.check(t("Прежние свипы тоже", "Earlier sweeps too"), fn=lambda _=0: self.draw(), tip=t("Сравнить свипы на разной громкости: видно, где саб начинает сдаваться", "Compare sweeps at different levels to see where the sub starts to give in"))
         self.lwhat = label(t("Звучит", "Playing"), "muted")
         self.lpos = label(t("Точка", "Position"), "muted"); v.addLayout(row(self.lpos, self.pos, self.lwhat, self.what, self.la, self.a, self.lb, self.b, None))
-        # чистый тон
+        # pure tone
         self.tone, tb = frame(None, (12, 8, 12, 8)); self.tf, self.tl = num(40, 12, 300, 1, t(" Гц", " Hz"), 1), num(-30, -60, M.MAX_LEVEL_DBFS, 0, " dBFS")
         self.tf.valueChanged.connect(lambda _v: self.draw()); self.near = B.check(t("Микрофон у диффузора", "Microphone at the cone"), tip=t("Вблизи комната почти не мешает, это самый честный замер искажений самого саба.", "Up close the room hardly matters: the fairest way to see the sub's own distortion."))
         self.tb = button(t("Сыграть тон и показать спектр", "Play the tone and show the spectrum"), self.play, "go"); tb.addLayout(row(label(t("Частота", "Frequency"), "muted"), self.tf, label(t("Уровень тона", "Tone level"), "muted"), self.tl, self.near, None, self.tb)); v.addWidget(self.tone)
-        self.zone = ZoneView(app); v.addWidget(self.zone, 1); self.zone.hide(); self.box, self.g0 = frame(None, (10, 8, 10, 8)); self.g = W.QHBoxLayout(); self.opt = W.QWidget(); r = row(self.hv, self.allsw, None, self.lsp, self.span, self.wave, self.unit); r.setContentsMargins(0, 0, 0, 0); self.opt.setLayout(r); self.g0.addWidget(self.opt); self.g0.addLayout(self.g, 1); v.addWidget(self.box, 1); self.setCentralWidget(c)
+        self.zone = ZoneView(app); v.addWidget(self.zone, 1); self.zone.hide(); self.box, self.g0 = frame(None, (10, 8, 10, 8)); self.g = W.QHBoxLayout(); self.loud = B.check(t("При одинаковой громкости", "At equal loudness"), bool(app.cfg.flags.get("imp_equal")), self.pick_loud, t("Поднять или опустить «После» так, чтобы энергия совпала с «До». Видно форму, а не то, что фильтры сделали тише.", "Raise or lower “After” so that its energy equals “Before”. You see the shape, not the fact that the filters made it quieter.")); self.opt = W.QWidget(); r = row(self.hv, self.allsw, None, self.loud, self.lsp, self.span, self.wave, self.unit); r.setContentsMargins(0, 0, 0, 0); self.opt.setLayout(r); self.g0.addWidget(self.opt); self.curves = W.QWidget(); self.cv = W.QHBoxLayout(self.curves); self.cv.setContentsMargins(0, 0, 0, 0); self.cv.setSpacing(14); self.off = set(app.cfg.flags.get("curves_off") or ()); self.g0.addWidget(self.curves); self.g0.addLayout(self.g, 1); v.addWidget(self.box, 1); self.setCentralWidget(c)
         w = W.QWidget(); l1 = W.QHBoxLayout(w); l1.setContentsMargins(10, 6, 10, 10); self.tab = table(["1"]); l1.addWidget(self.tab, 3)
         self.info = W.QLabel(); self.info.setWordWrap(True); self.info.setAlignment(Qt.AlignmentFlag.AlignTop); self.info.setTextFormat(Qt.TextFormat.RichText); sc = W.QScrollArea(); sc.setWidgetResizable(True); sc.setFrameShape(W.QFrame.Shape.NoFrame); sc.setWidget(self.info); sc.setStyleSheet(f"background: {B.PANEL};"); l1.addWidget(sc, 2)
         d = self.dock(t("Подробности", "Details"), w, Qt.DockWidgetArea.BottomDockWidgetArea); self.resizeDocks([d], [180], Qt.Orientation.Vertical); app.job.busy_changed.connect(lambda b: self.tb.setEnabled(not b))
 
-    # ---- списки
+    # ---- lists
     def refresh(self):
         p = self.p; harm = self.kind.value == "harm"; old = self.pid(); self.pids = [q["id"] for q in p.positions if any(p.find(q["id"], f"sub:{s['id']}") for s in p.subs)]
         self.pos.clear(); self.pos.addItems([self.app.pos_title(i) for i in self.pids]); self.pos.setCurrentIndex(self.pids.index(old) if old in self.pids else self.pids.index(p.mlp_id()) if p.mlp_id() in self.pids else 0 if self.pids else -1)
@@ -65,7 +65,7 @@ class AnalysisPage(DockPage):
         return float(self.p.settings.f_lo), float(self.p.settings.f_hi)
 
     def one(self, i):
-        """Источник → dict(name, kind, ms, total (f, H), subs [(имя, цвет, f, H)]); None — нет данных."""
+        """Source → dict(name, kind, ms, total (f, H), subs [(name, colour, f, H)]); None means no data."""
         pid = self.pid()
         if pid is None or not 0 <= i < len(self.opts):
             return None
@@ -101,6 +101,7 @@ class AnalysisPage(DockPage):
     def draw(self):
         while self.g.count():
             w = self.g.takeAt(0).widget(); w.hide(); w.deleteLater()
+        self.fill_curves()
         self.tab.setRowCount(0); k = self.kind.value
         if k == "harm":
             return self.draw_thd() if self.hv.value == "thd" else self.draw_harm()
@@ -124,35 +125,63 @@ class AnalysisPage(DockPage):
         for c in chs:
             c.links = [x for x in chs if x is not c]
 
-    # ---- импульс и групповая задержка
+    # ---- impulse and group delay
+    def keys(self, q):
+        """Curves of one source with a key that survives renaming: (key, name, colour, f, H); the sum is last."""
+        n = len(q["subs"]); w = self.what.currentIndex(); ids = [s["id"] for s in self.p.subs] if w <= 0 else [self.p.subs[w - 1]["id"]]
+        return ([(ids[i] if i < len(ids) else str(i), *x) for i, x in enumerate(q["subs"])] if n > 1 else []) + [("sum", t("Сумма", "Sum") if n > 1 else q["subs"][0][0] if q["subs"] else t("Все вместе", "All together"), B.MAIN, *q["total"])]
+
+    def fill_curves(self):
+        """Check boxes that hide curves; the same for Before and After."""
+        B.clear_layout(self.cv) if self.cv.count() > 1 else None; k = self.kind.value; L = self.keys(self.A) if self.A else []; see = k in ("imp", "gd") and (len(L) > 1 or k == "imp" and bool(self.Bb))
+        if see and len(L) > 1:
+            for key, n, c, *_x in L:
+                x = B.check(n, key not in self.off, lambda on, key=key: self.pick_curve(key, on)); pm = QtGui.QPixmap(22, 22); pm.fill(Qt.GlobalColor.transparent); p = QtGui.QPainter(pm); B.draw_mark(p, QtCore.QRectF(3, 3, 16, 16), c); p.end(); pm.setDevicePixelRatio(2); x.setIcon(QtGui.QIcon(pm)); x.setIconSize(QtCore.QSize(11, 11)); self.cv.addWidget(x)
+        self.cv.addStretch(1); self.curves.setVisible(see); self.loud.setVisible(k == "imp" and bool(self.Bb))
+
+    def pick_curve(self, key, on):
+        self.off.discard(key) if on else self.off.add(key); self.app.cfg.flags["curves_off"] = sorted(self.off); self.app.cfg.save(); QtCore.QTimer.singleShot(0, self.draw)
+
+    def pick_loud(self, on):
+        self.app.cfg.flags["imp_equal"] = bool(on); self.app.cfg.save(); QtCore.QTimer.singleShot(0, self.draw)
+
     def zero(self):
-        """Общий ноль времени — приход самого раннего саба «до». Так «до» и «после» сравнимы."""
+        """Common zero of time: the arrival of the earliest sub "before". This makes before and after comparable."""
         q = self.A; x = q["subs"] or [("", "", *q["total"])]; return min(I.arrival(f, h) for _n, _c, f, h in x)
 
     def draw_imp(self):
-        z = self.zero(); env = self.wave.value == "env"; T = float(self.span.currentText()) / 1000; tt = np.arange(-0.06, T, 0.0005); ms = t(" мс", " ms"); chs = []; top = 1e-12; data = []
+        z = self.zero(); env = self.wave.value == "env"; T = float(self.span.currentText()) / 1000; tt = np.arange(-0.08, T, 0.0005); ms = t(" мс", " ms"); chs = []; top = 1e-12; data = []; eq = self.loud.isChecked() and self.Bb; e0 = None
         for name, q in self.items():
-            rows = [(n, c, I.impulse(f, h, tt + z), I.arrival(f, h) - z) for n, c, f, h in q["subs"]] if len(q["subs"]) > 1 else []
-            f, h = q["total"]; rows.append((t("Сумма", "Sum") if rows else q["subs"][0][0] if q["subs"] else t("Все вместе", "All together"), B.MAIN, I.impulse(f, h, tt + z), I.arrival(f, h) - z)); top = max(top, max(np.abs(x[2]).max() for x in rows)); data.append((name, rows))
+            rows = [(key, n, c, I.impulse(f, h, tt + z), I.arrival(f, h) - z) for key, n, c, f, h in self.keys(q)]; e = float(np.sum(np.abs(rows[-1][3]) ** 2)) + 1e-30; e0 = e0 or e
+            if eq and e != e0:
+                k = np.sqrt(e0 / e); rows = [(a, n, c, x * k, y) for a, n, c, x, y in rows]; name += t(" · громкость выровнена", " · equal loudness")
+            top = max(top, max(np.abs(x[3]).max() for x in rows)); data.append((name, rows))
         for name, rows in data:
-            ch = self.holder(name, t("доля от пика", "fraction of peak"), "", 2, dict(logx=False, xunit=t("мс", "ms"))); chs.append(ch)
-            for n, c, x, _a in rows:
-                ch.curve(tt * 1000, (np.abs(x) if env else x.real) / top, n, c, 2.6 if c == B.MAIN else 1.6, z=3 if c == B.MAIN else 1)
-            ch.addItem(pg.InfiniteLine(0, angle=90, pen=pg.mkPen(B.LINE, style=Qt.PenStyle.DashLine))); ch.view(-60, T * 1000, -0.02 if env else -1.05, 1.05)
-        self.link(chs); self.cols([t("Саб", "Sub")] + [x + " · " + n for n, _r in data for x in (t("приход", "arrival"), t("пик", "peak"))]); names = []
+            ch = self.holder(name, t("доля от пика", "fraction of peak"), "", 2, dict(logx=False, xunit=t("мс", "ms"))); chs.append(ch); lo = -0.02 if env else -1.05; many = len(rows) > 1
+            for key, n, c, x, a in rows:
+                if many and key in self.off:
+                    continue
+                ch.curve(tt * 1000, (np.abs(x) if env else x.real) / top, n, c, 2.6 if c == B.MAIN else 1.6, z=3 if c == B.MAIN else 1); q = QtGui.QColor(c); q.setAlpha(110)
+                ln = pg.InfiniteLine(a * 1000, angle=90, pen=pg.mkPen(q, width=1.2, style=Qt.PenStyle.DotLine)); ln.setZValue(-1); ch.addItem(ln, ignoreBounds=True)
+                ch.addItem(pg.ScatterPlotItem([a * 1000], [lo + (0.045 if env else 0.075)], symbol="t1", size=11, pen=pg.mkPen(None), brush=pg.mkBrush(c)), ignoreBounds=True)
+            ch.addItem(pg.InfiniteLine(0, angle=90, pen=pg.mkPen(B.LINE, style=Qt.PenStyle.DashLine))); ch.view(-80, T * 1000, lo, 1.05)
+        self.link(chs); short = [n.split(" · ")[0] for n, _r in data]; self.cols([t("Саб", "Sub")] + [x + " · " + n for n in short for x in (t("приход", "arrival"), t("пик", "peak"))]); names = []
         for _n, r in data:
-            names += [x[0] for x in r if x[0] not in names]
-        cell = lambda r, n: next(((f"{a * 1000:+.1f}{ms}", f"{20 * np.log10(np.abs(x).max() / top):+.1f} " + t("дБ", "dB")) for m, _c, x, a in r if m == n), ("", "")); fill(self.tab, [[n] + [y for _k, r in data for y in cell(r, n)] for n in names])
-        self.info.setText(self.note(t("Импульс саба растянут на десятки миллисекунд: низкая частота не бывает короткой. Смотрите, приходят ли основные волны сабов вместе и в одну сторону. 0 мс — самый ранний саб «до». Огибающая показывает силу без колебаний.",
-                                      "A sub's impulse is stretched over tens of milliseconds: low frequencies cannot be short. See whether the main waves arrive together and point the same way. 0 ms is the earliest sub “before”. The envelope shows strength without the oscillation.")
+            names += [x[1] for x in r if x[1] not in names]
+        cell = lambda r, n: next(((f"{a * 1000:+.1f}{ms}", f"{20 * np.log10(np.abs(x).max() / top):+.1f} " + t("дБ", "dB")) for _k, m, _c, x, a in r if m == n), ("", "")); fill(self.tab, [[n] + [y for _k, r in data for y in cell(r, n)] for n in names])
+        self.info.setText(self.note(t("Импульс саба растянут на десятки миллисекунд: низкая частота не бывает короткой. Треугольники внизу — приход: к этому моменту пришла половина энергии. Чем ближе они друг к другу, тем дружнее играют сабы. 0 мс — самый ранний саб «до». Огибающая показывает силу без колебаний.",
+                                      "A sub's impulse is stretched over tens of milliseconds: low frequencies cannot be short. The triangles at the bottom mark the arrival: half of the energy has come by then. The closer they are, the better the subs play together. 0 ms is the earliest sub “before”. The envelope shows strength without the oscillation.")
                                     + ("" if self.A["kind"] != "meas" and (not self.Bb or self.Bb["kind"] != "meas") else t(" Настоящий замер мог получить другой ноль времени.", " A real measurement may have a different time zero."))))
 
     def draw_gd(self):
         z = self.zero(); chs = []; ys = []; a, b = self.band(); data = []
         for name, q in self.items():
-            ch = self.holder(name, t("мс", "ms"), t("мс", "ms"), 1); chs.append(ch); S = (q["subs"] if len(q["subs"]) > 1 else []) + [(t("Сумма", "Sum"), B.MAIN, *q["total"])]; r = []
-            for n, c, f, h in S:
-                g, ok = I.group_delay(f, h); g = (g - z) * 1000; w = 2.6 if c == B.MAIN else 1.5; good = np.where(ok, g, np.nan); ch.curve(f, g, n, c, 1.0, True, 0.35); ch.lines.pop(); ch.curve(f, good, n, c, w); s = ok & (f >= a) & (f <= b); ys.append(g[s]); r.append((n, f, good))
+            ch = self.holder(name, t("мс", "ms"), t("мс", "ms"), 1); chs.append(ch); S = self.keys(q); r = []
+            for key, n, c, f, h in S:
+                g, ok = I.group_delay(f, h); g = (g - z) * 1000; w = 2.6 if c == B.MAIN else 1.5; good = np.where(ok, g, np.nan)
+                if len(S) < 2 or key not in self.off:
+                    ch.curve(f, g, n, c, 1.0, True, 0.35); ch.lines.pop(); ch.curve(f, good, n, c, w)
+                s = ok & (f >= a) & (f <= b); ys.append(g[s]); r.append((n, f, good))
             data.append((name, r))
         y = np.concatenate(ys) if ys else np.zeros(1); y = y if len(y) else np.zeros(1); lo, hi = np.percentile(y, 1), np.percentile(y, 99)
         for ch in chs:
@@ -162,7 +191,7 @@ class AnalysisPage(DockPage):
         self.info.setText(self.note(t("На сколько каждая частота запаздывает. На самом низу запаздывание всегда больше: так работают порт и сабсоник. Бледный пунктир — провал АЧХ, там значение ненадёжно. На слух заметны только большие горбы.",
                                       "How late each frequency arrives. The lowest bass is always later: that is how the port and the subsonic filter work. Faint dashes mark response dips, where the value is unreliable. Only large humps are audible.")))
 
-    # ---- затухание
+    # ---- decay
     @staticmethod
     def _t(v):
         return "" if v is None else "?" if not np.isfinite(v) else (f"< {D.LIMIT:.2f}" if v < D.LIMIT else f"{v:.2f}") + t(" с", " s")
@@ -222,7 +251,7 @@ class AnalysisPage(DockPage):
         self.link(chs); self.decay_info("spec")
 
     def draw_water(self):
-        """Срезы АЧХ через равные промежутки: дальний — приход звука, ближний — конец показа."""
+        """Slices of the response at equal intervals: the far one is the arrival of the sound, the near one the end of the view."""
         T = float(self.span.currentText()); f0, f1 = self.xr(); N, depth, skew = 32, 30.0, 0.10; W_ = math.log10(f1 / f0); chs = []; ca, cb = QtGui.QColor(B.ACC), QtGui.QColor(B.CURVES[0]); hz = [f for f in (15, 20, 30, 40, 50, 60, 80, 100, 150, 200) if f0 <= f <= f1]
         for name, q in self.items():
             a = self.dec(q); ch = self.holder(name, "", t("дБ", "dB"), 1); chs.append(ch); pi = ch.getPlotItem(); pi.showGrid(False, False); pi.getAxis("left").setTicks([[(depth + d - FLOOR, f"{d:g}") for d in (0, -10, -20, -30, -40)]]); pi.getAxis("bottom").setStyle(showValues=False)
@@ -240,19 +269,19 @@ class AnalysisPage(DockPage):
             ch.reader = rd; ch.setMouseEnabled(False, False); ch.view(f0 * 10 ** (-0.01 * W_), f1 * 10 ** (W_ * (skew + 0.01)), -5, depth - FLOOR + 9)
         self.decay_info("water")
 
-    # ---- гармоники
+    # ---- harmonics
     def harm_subs(self):
         w = self.what.currentIndex(); return self.p.subs if w <= 0 else [self.p.subs[w - 1]]
 
     def harm_of(self, sid):
-        """Последний встроенный свип этого саба: у диффузора (если отмечено) или в точке."""
+        """The latest built-in sweep of this sub: at the cone (if ticked) or at the position."""
         for m in reversed(self.p.measurements):
             if m.meta.get("harm") and m.source == (f"nf_cone:{sid}" if self.near.isChecked() else f"sub:{sid}") and (self.near.isChecked() or m.pos == self.pid()):
                 h = m.meta["harm"]; f8 = lambda a: np.array([np.nan if v is None else v for v in a], float); return np.array(h["f"], float), {int(k): f8(v) for k, v in h["L"].items()}, f8(h["noise"])
         return None
 
     def sweeps_of(self, sid):
-        """Встроенные свипы саба, новые первыми: [(подпись, уровень свипа, f, L, шум)]."""
+        """Built-in sweeps of the sub, newest first: [(caption, sweep level, f, L, noise)]."""
         out = []; f8 = lambda a: np.array([np.nan if v is None else v for v in a], float)
         for m in reversed(self.p.measurements):
             if m.meta.get("harm") and m.source == (f"nf_cone:{sid}" if self.near.isChecked() else f"sub:{sid}") and (self.near.isChecked() or m.pos == self.pid()):
@@ -260,7 +289,7 @@ class AnalysisPage(DockPage):
         return out[:4] if self.allsw.isChecked() else out[:1]
 
     def draw_thd(self):
-        """Общие искажения по всем частотам сразу."""
+        """Total distortion over all frequencies at once."""
         ch = self.holder(t("THD по частоте, гармоники со 2-й по 5-ю", "THD over frequency, harmonics 2 to 5"), "%", "%", 2); f0 = self.tf.value(); top = 1.0; low = 100.0; ends = [10.0, 200.0]; got = False; rows = []; hz = t("Гц", "Hz"); d = t("дБ", "dB"); self.cols([t("Саб", "Sub"), t("Свип", "Sweep"), t("Частота", "Frequency"), t("Уровень тона", "Tone level"), "THD", t("Больше всего", "Highest"), t("Выше 10 %", "Above 10 %")]); ax = ch.getPlotItem().getAxis("left")
         for s in self.harm_subs():
             c = B.CURVES[self.p.subs.index(s) % 8]
@@ -280,7 +309,7 @@ class AnalysisPage(DockPage):
             for n, ff, yy, col in hold:
                 v = float(np.interp(f, ff, yy)) if ff[0] <= f <= ff[-1] else np.nan
                 if np.isfinite(v):
-                    out.append(f"<span style='color:{col}'>■</span> {n} &nbsp;<b>{10 ** v:.2g}</b> %")
+                    out.append(f"{B.mark(col, ch.dashed.get((n, col)))} {n} &nbsp;<b>{10 ** v:.2g}</b> %")
             return out
         ch.reader = rd; fill(self.tab, rows)
         self.info.setText(f"<p style='color:{B.MUTED}'>" + ("" if got else t("Нужен встроенный замер саба: в файлах REW гармоник нет. ", "A built-in sub measurement is needed: REW files have no harmonics. ")) + t("Линии — ориентиры 3 % и 10 %. Бледная кривая: гармоники утонули в шуме, настоящее значение не выше неё. Сам шум в THD не входит. Честнее всего мерить у диффузора: на месте слушателя комната усиливает одни гармоники и гасит другие. Чтобы сравнить громкости, повторите свип с другим уровнем и включите «Прежние свипы тоже».", "The lines mark 3 % and 10 %. A pale curve means the harmonics are buried in noise and the real value is no higher. Noise itself is not part of THD. Measuring at the cone is fairest: at the seat the room boosts some harmonics and cancels others. To compare levels, repeat the sweep at another level and turn on “Earlier sweeps too”.") + "</p>")
@@ -313,7 +342,7 @@ class AnalysisPage(DockPage):
             if not h and not r:
                 l1.addWidget(label(t("Для этого саба ещё нет встроенного замера", "No built-in measurement of this sub yet"), "muted"), 1, Qt.AlignmentFlag.AlignCenter)
         self.link(chs); fill(self.tab, rows)
-        for c in chs:                            # вертикали общие, а шкала и линия частоты у каждого своя
+        for c in chs:                            # the verticals are shared, but the scale and the frequency line are separate for each
             c.links = [x for x in chs if x is not c]
         self.info.setText(f"<p style='color:{B.MUTED}'>" + (t("Линию частоты можно тянуть. ", "The frequency line can be dragged. ") if got else t("Гармоники берутся из встроенных замеров: сделайте замер саба на странице «Микрофон» или сыграйте тон. В файлах REW их нет. ", "Harmonics come from built-in measurements: measure a sub on the Microphone page or play a tone. REW files do not contain them. "))
                           + t("Ориентир: −20 дБ — это 10 %, −30 дБ — около 3 %. На самом низу 10 % часто не слышно, а третья гармоника и выше выдают саб сильнее второй. На месте слушателя комната усиливает одни гармоники и гасит другие, поэтому честнее мерить у диффузора. Уровень меняет всё: сравнивайте при одинаковом.",

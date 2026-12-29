@@ -1,4 +1,4 @@
-"""Linkwitz transform: продлить закрытый саб вниз. Калькулятор с графиком."""
+"""Linkwitz transform: extend a sealed sub downwards. A calculator with a chart."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -18,7 +18,7 @@ class LtDialog(W.QDialog):
         super().__init__(app); self.app, self.s, self.cone = app, sub, cone; p = app.project; self.c = p.constraints[sub["id"]]; self.lock = True; self.setObjectName("page"); self.setWindowTitle("Linkwitz transform · " + sub["name"]); self.resize(940, 600)
         self.fit = PF.cone_fit(cone); self.box = PF.box_kind(cone); good = self.fit and self.box == "sealed"; now = self.c.lt or [self.fit["f0"] if good else 40.0, self.fit["q0"] if good else 0.7, 0.0, 0.71]
         if not now[2]:
-            now[2] = round(now[0] / 10 ** (6 / 40), 1)          # по умолчанию не больше 6 дБ подъёма
+            now[2] = round(now[0] / 10 ** (6 / 40), 1)          # no more than 6 dB of boost by default
         hz, db = t(" Гц", " Hz"), t(" дБ", " dB"); h = W.QHBoxLayout(self); h.setContentsMargins(16, 14, 16, 14); h.setSpacing(14); left = W.QWidget(); left.setFixedWidth(310); v = W.QVBoxLayout(left); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(8); h.addWidget(left)
         self.on = check(t("Включить", "Turn on"), bool(self.c.lt) or good, lambda _=0: self.draw()); v.addWidget(self.on); self.view = Segments([("easy", t("Просто", "Simple")), ("full", t("Все числа", "All numbers"))], "easy"); self.view.changed.connect(lambda _k: self.vis()); v.addLayout(row(self.view, None))
         v.addWidget(label(t("Саб сейчас", "The sub now"), "h")); self.f0, self.q0 = num(now[0], 15, 150, 1, hz, 0.5), num(now[1], 0.3, 2, 2, "", 0.01); self.src = label("", "muted", True); v.addLayout(row(label(t("Частота", "Frequency"), "muted"), self.f0, label("Q"), self.q0, None)); v.addWidget(self.src)
@@ -41,7 +41,7 @@ class LtDialog(W.QDialog):
         full = self.view.value == "full"; self.rq.setVisible(full); self.ch_.setVisible(not full); self.f0.setEnabled(full or not self.fit); self.q0.setEnabled(full or not self.fit)
 
     def sync(self, who):
-        """Частота и подъём — одно и то же, сказанное по-разному."""
+        """Frequency and boost are the same thing said in two ways."""
         if self.lock:
             return
         self.lock = True

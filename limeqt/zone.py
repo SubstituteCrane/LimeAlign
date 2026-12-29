@@ -1,4 +1,4 @@
-"""Карта зоны (эксперимент): вид сверху на места прослушивания, звук между точками замера."""
+"""Zone map (experimental): the seats from above, the sound between the measured positions."""
 from __future__ import annotations
 
 import numpy as np
@@ -12,14 +12,14 @@ from .physics import ask
 
 
 class Plan(W.QWidget):
-    """Схема: точки двигаются мышью, под ними карта."""
+    """The plan: positions are moved with the mouse, the map is under them."""
     moved = QtCore.Signal(str, float, float); picked = QtCore.Signal(str)
 
     def __init__(self):
         super().__init__(); self.setMinimumSize(320, 220); self.setMouseTracking(True); self.pts = []; self.img = None; self.rect_ = None; self.drag = None; self.sel = None; self.read = None; self.box = (-150, -100, 150, 160); self.k = 1.0; self.o = (0.0, 0.0); self.scale_ = None
 
     def show_(self, pts, img, rect, scale, read):
-        """pts: [(id, имя, x, y, вид, замерена)]; img — QImage на прямоугольник rect (см)."""
+        """pts: [(id, name, x, y, kind, measured)]; img: QImage over the rectangle rect (cm)."""
         self.pts, self.img, self.rect_, self.scale_, self.read = pts, img, rect, scale, read
         if self.drag is None and pts:
             x, y = [q[2] for q in pts], [q[3] for q in pts]; m = 55; self.box = (min(min(x) - m, -110), min(min(y) - m, -70), max(max(x) + m, 110), max(max(y) + m, 70))
@@ -40,7 +40,7 @@ class Plan(W.QWidget):
         p = QtGui.QPainter(self); p.setRenderHints(QtGui.QPainter.RenderHint.Antialiasing | QtGui.QPainter.RenderHint.SmoothPixmapTransform); C = QtGui.QColor; p.fillRect(self.rect(), C(B.PANEL)); p.setPen(C(B.MUTED)); p.drawText(QtCore.QRectF(0, 6, self.width() - 60, 20), Qt.AlignmentFlag.AlignCenter, t("▲  колонки и экран", "▲  speakers and screen"))
         if self.img is not None:
             a, b, c, d = self.rect_; p.drawImage(QtCore.QRectF(self.px(a, b), self.px(c, d)), self.img)
-        for i, q in enumerate(self.pts):                # расстояния до ближайшей соседки
+        for i, q in enumerate(self.pts):                # distances to the nearest neighbour
             if len(self.pts) > 1:
                 d, j = min((np.hypot(q[2] - r[2], q[3] - r[3]), j) for j, r in enumerate(self.pts) if j != i)
                 if i < j or min((np.hypot(self.pts[j][2] - r[2], self.pts[j][3] - r[3]), n) for n, r in enumerate(self.pts) if n != j)[1] != i:
@@ -91,7 +91,7 @@ class ZoneView(W.QWidget):
         return self.app.project
 
     def refresh(self, prm):
-        """prm — фильтры сценария или None (без фильтров)."""
+        """prm: filters of a scenario or None (no filters)."""
         p = self.p; self.prm = prm; self.lock = True; self.xy = Z.layout(p.positions); ids = [q["id"] for q in p.positions]; self.cur = self.cur if self.cur in ids else (p.mlp_id() or (ids[0] if ids else None)); self.have = {}
         for q in p.positions:
             ms = [p.find(q["id"], f"sub:{s['id']}") for s in p.subs]
@@ -104,7 +104,7 @@ class ZoneView(W.QWidget):
         self.opt.setChecked(bool(p.settings.use_zone)); self.lock = False; self.solve(); self.draw()
 
     def solve(self):
-        """Давление суммы в точках замера и на сетке вокруг них."""
+        """Pressure of the sum at the measured positions and on a grid around them."""
         s = self.p.settings; self.G = None; ids = list(self.have)
         if len(ids) < 2:
             return
@@ -140,9 +140,9 @@ class ZoneView(W.QWidget):
             x += " " + t("Точек мало, карта приблизительная.", "Few positions, so the map is rough.")
         self.note.setText(x)
 
-    # ---- правки
+    # ---- edits
     def save_xy(self):
-        """Раскладка по умолчанию становится явной: иначе от сдвига одной точки могли бы поехать остальные."""
+        """The default layout becomes explicit: otherwise moving one position could shift the others."""
         for q in self.p.positions:
             q["xy"] = [float(v) for v in self.xy[q["id"]]]
 

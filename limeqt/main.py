@@ -1,4 +1,4 @@
-"""Главное окно."""
+"""Main window."""
 from __future__ import annotations
 
 import os
@@ -25,15 +25,17 @@ from .hardware import HardwarePage
 from .meas import MeasPage
 from .mic import MicPage
 from .opt import OptPage
+from .places import PlacesWindow
 from .speakers import SpeakersPage
 from .spl_window import SplWindow
+from .splash import Splash, wanted
 
 MASK = "Lime Align (*.limealign *.sublime *.subopt)"
 
 
 class Main(W.QMainWindow):
     def __init__(self, cfg, project=None, page="meas", path="", dirty=False):
-        super().__init__(); self.cfg = cfg; self.project = self.default_names(project or self.blank()); self.path = path; self.dirty = dirty; self.job = H.Job(self); self.cur = None; self.stale = set(); self.splw = self.genw = None; self.replacing = False; self.t_end = 0
+        super().__init__(); self.cfg = cfg; self.project = self.default_names(project or self.blank()); self.path = path; self.dirty = dirty; self.job = H.Job(self); self.cur = None; self.stale = set(); self.splw = self.genw = self.placew = None; self.replacing = False; self.t_end = 0
         self.resize(1360, 820); self.setMinimumSize(1110, 560); root = W.QWidget(); root.setObjectName("page"); self.setCentralWidget(root); v = W.QVBoxLayout(root); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0)
         bar = W.QWidget(); bar.setObjectName("bar"); bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground); h = W.QHBoxLayout(bar); h.setContentsMargins(12, 0, 10, 0); h.setSpacing(0); self.lime = Lime(); h.addWidget(self.lime); h.addSpacing(6); self.brand = label(B.APP, "brand"); h.addWidget(self.brand); h.addSpacing(10)
         self.stack = W.QStackedWidget(); self.pages = {}; self.nav = {}; g = self.grp = W.QButtonGroup(self)
@@ -67,7 +69,7 @@ class Main(W.QMainWindow):
             p.settings.device = dict(device.DEFAULT, enabled=True)
         return p
 
-    # ---- страницы
+    # ---- pages
     def show_page(self, k, fresh=False):
         ch = self.cur != k; self.nav[k].setChecked(True); self.cur = k
         if k in self.stale or fresh:
@@ -75,6 +77,11 @@ class Main(W.QMainWindow):
         elif ch and k == "help":
             self.pages[k].refresh()
         self.stack.setCurrentWidget(self.pages[k]); self.pn.setEnabled(bool(self.pages[k].docks))
+
+    def open_places(self):
+        if self.placew is None:
+            self.placew = PlacesWindow(self)
+        self.placew.refresh(); self.placew.show(); self.placew.raise_()
 
     def show_guide(self):
         self.pages["help"].kind.set("guide"); self.show_page("help", True)
@@ -91,7 +98,7 @@ class Main(W.QMainWindow):
             self.show_page(self.cur)
 
     def touch(self):
-        """Мелкая правка: проект изменён, перерисовывать нечего."""
+        """A small edit: the project has changed, nothing needs redrawing."""
         self.dirty = True; self.title()
 
     def changed(self, label_=None):
@@ -101,7 +108,7 @@ class Main(W.QMainWindow):
         self.refresh_all()
 
     def picked(self):
-        """Выбран другой сценарий."""
+        """Another scenario has been chosen."""
         self.dirty = True; self.refresh_all()
 
     def hw_changed(self):
@@ -138,7 +145,7 @@ class Main(W.QMainWindow):
     def pos_title(self, pid):
         q = self.project.pos(pid); return q["name"] + (" · MLP" if pid == self.project.mlp_id() else "") if q else "—"
 
-    # ---- советы, метр, генератор
+    # ---- advice, meter, generator
     def count(self, n, err):
         self.badge.setText(t("Советы", "Advice") + (f" · {n}" if n else "")); self.badge.setStyleSheet(f"color: {B.BAD if err else B.WARN}; font-weight: 600;" if n else ""); self.badge.setToolTip(t("Советы и проверка замеров", "Advice and measurement check"))
 
@@ -162,7 +169,7 @@ class Main(W.QMainWindow):
     def spl_text(self, x):
         self.spl_b.setText(x or "SPL")
 
-    # ---- фоновая работа
+    # ---- background work
     def spin(self):
         self.lime.busy = self.job.busy() or self.pages["opt"].busy()
 
@@ -194,7 +201,7 @@ class Main(W.QMainWindow):
         return True
 
     def default_names(self, p):
-        """Имена «Саб 1» / “Sub 1”, которые дала программа, следуют за языком. Свои имена не трогаем."""
+        """Names like "Sub 1" given by the program follow the language. The user's own names are left alone."""
         for s in p.subs:
             x = re.fullmatch(r"(?:Саб|Sub) (\d+)", s["name"])
             if x:
@@ -203,7 +210,7 @@ class Main(W.QMainWindow):
             p.name = t("Пример", "Example")
         return p
 
-    # ---- проект
+    # ---- project
     def fill_menu(self):
         m = self.menu; m.clear()
         for n, f, k in [
@@ -219,23 +226,23 @@ class Main(W.QMainWindow):
         o["fb"].live, o["fb"].final = {}, None; o["fb"].tab.setRowCount(0); o["fb"].res.setText(""); o["an"].tones = {}; o["an"].lastsel = None; o["meas"].level.meas = {"near": {}, "mlp": {}}; o["meas"].level.sweeps = {}; self.refresh_all()
 
     def keep(self):
-        """Спросить про несохранённое. False — передумали."""
+        """Ask about unsaved changes. False: the user changed their mind."""
         if not self.dirty or not (self.project.measurements or self.project.scenarios):
             return True
         return self.ask_save(t("Сохранить изменения в проекте?", "Save the changes to the project?"), t("Не сохранять", "Do not save"))
 
     def choose(self, text, *names, default=0):
-        """Вопрос со своими кнопками → номер нажатой. Esc и крестик — последняя (отмена)."""
+        """A question with its own buttons → number of the pressed one. Esc and the cross mean the last one (cancel)."""
         b = W.QMessageBox(W.QMessageBox.Icon.Question, B.APP, text, parent=self); r = W.QMessageBox.ButtonRole
         bt = [b.addButton(n, r.RejectRole if i == len(names) - 1 else r.AcceptRole if i == 0 else r.DestructiveRole) for i, n in enumerate(names)]
         b.setDefaultButton(bt[default]); b.setEscapeButton(bt[-1]); b.exec(); return bt.index(b.clickedButton()) if b.clickedButton() in bt else len(names) - 1
 
     def ask_save(self, text, no):
-        """True — можно продолжать: сохранили или отказались сохранять."""
+        """True: go on, the project was saved or saving was declined."""
         i = self.choose(text, t("Сохранить", "Save"), no, t("Отмена", "Cancel")); return self.save() if i == 0 else i == 1
 
     def may_exit(self, busy):
-        """Выход подтверждается всегда: окно легко закрыть случайно."""
+        """Leaving is always confirmed: the window is easy to close by accident."""
         if busy and self.choose(t("Идёт работа. Остановить её и выйти?", "A job is running. Stop it and exit?"), t("Остановить и выйти", "Stop and exit"), t("Остаться", "Stay"), default=1):
             return False
         if self.dirty:
@@ -268,7 +275,7 @@ class Main(W.QMainWindow):
         self.cfg.recent = fn; self.cfg.save(); self.set_project(p, fn); return True
 
     def save(self):
-        # файлы прежней программы не переписываем: новый проект сохраняется рядом под своим именем
+        # files of the previous program are not overwritten: the new project is saved next to them under its own name
         return self.write(self.path) if self.path.endswith(".limealign") else self.save_as()
 
     def save_as(self):
@@ -286,9 +293,9 @@ class Main(W.QMainWindow):
         if self.dirty and self.path.endswith(".limealign") and not self.job.busy() and not self.pages["opt"].busy():
             self.write(self.path)
 
-    # ---- вид
+    # ---- view
     def fill_panels(self):
-        """Панели открытой страницы: галочка — показана."""
+        """Panels of the open page: ticked means shown."""
         m = self.pn_menu; m.clear()
         for d in self.pages[self.cur].docks:
             a = m.addAction(d.windowTitle()); a.setCheckable(True); a.setChecked(not d.isHidden()); a.triggered.connect(lambda on, d=d: self.show_panel(d, on))
@@ -297,7 +304,7 @@ class Main(W.QMainWindow):
     def show_panel(self, d, on):
         d.setVisible(on)
         if on:
-            d.raise_()                          # если панель стоит вкладкой за другой, вывести вперёд
+            d.raise_()                          # if the panel is a tab behind another one, bring it to the front
 
     def panels(self):
         x = self.pages[self.cur]
@@ -317,8 +324,8 @@ class Main(W.QMainWindow):
             self.cfg.theme = "light" if B.THEME == "dark" else "dark"; B.set_theme(self.cfg.theme); B.paint(W.QApplication.instance()); self.rebuild()
 
     def rebuild(self):
-        """Новое окно на том же месте: язык и цвета нужны всем элементам сразу."""
-        self.cfg.save(); shown = [k for k in ("splw", "genw") if getattr(self, k) is not None and getattr(self, k).isVisible()]; [getattr(self, k).close() for k in ("splw", "genw") if getattr(self, k) is not None]
+        """A new window in the same place: language and colours are needed by all elements at once."""
+        self.cfg.save(); shown = [k for k in ("splw", "genw") if getattr(self, k) is not None and getattr(self, k).isVisible()]; [getattr(self, k).close() for k in ("splw", "genw", "placew") if getattr(self, k) is not None]
         w = Main(self.cfg, self.project, self.cur, self.path, self.dirty); w.setGeometry(self.geometry()); w.showFullScreen() if self.isFullScreen() else w.showMaximized() if self.isMaximized() else w.show()
         for k, x in self.pages.items():
             w.pages[k].put_back(x.saveState())
@@ -335,10 +342,10 @@ class Main(W.QMainWindow):
             if gen:
                 self.genw.close()
             self.pages["opt"].leaving = True; self.job.stop(); self.pages["opt"].stop_ev.set(); th = self.job.th
-            end = time.time() + 12              # сабы должны успеть включиться обратно
+            end = time.time() + 12              # the subs must have time to be switched back on
             while th is not None and th.is_alive() and time.time() < end:
                 W.QApplication.processEvents(); time.sleep(0.05)
-        [w.close() for w in (self.splw, self.genw) if w is not None]; super().closeEvent(e)
+        [w.close() for w in (self.splw, self.genw, self.placew) if w is not None]; super().closeEvent(e)
 
 
 def demo():
@@ -351,7 +358,7 @@ def demo():
 
 
 def qt_texts(app):
-    """Стандартные кнопки и окна Qt («Отмена», «Закрыть») — на языке программы."""
+    """Standard Qt buttons and windows (Cancel, Close) in the language of the program."""
     old = getattr(app, "tr_", None)
     if old is not None:
         app.removeTranslator(old)
@@ -369,7 +376,14 @@ def main():
         from .selftest import run
         return run(sys.argv[sys.argv.index("--selftest") + 1:])
     cfg = H.Config(); app = make_app(cfg); fn = next((x for x in sys.argv[1:] if os.path.isfile(x)), ""); first = not os.path.isfile(H.CONFIG)
-    app.win = Main(cfg, page="help" if first else "meas"); cfg.save(); app.win.show()
+    sp = Splash() if wanted(cfg) else None
+    if sp:
+        sp.start()
+    app.win = Main(cfg, page="help" if first else "meas"); cfg.save()
     if fn:
-        app.win.load(os.path.abspath(fn))
+        QtCore.QTimer.singleShot(0, lambda: app.win.load(os.path.abspath(fn)))
+    if sp:
+        app.setQuitOnLastWindowClosed(False); sp.finish(lambda: (app.win.show(), app.win.raise_(), app.win.activateWindow(), app.setQuitOnLastWindowClosed(True)))
+    else:
+        app.win.show()
     return app.exec()

@@ -1,4 +1,4 @@
-"""Страница «Фидбэк EQ»: загрузить, замерить, сравнить, поправить. Здесь же контрольная проверка."""
+"""Feedback EQ page: upload, measure, compare, correct. Verification is here too."""
 from __future__ import annotations
 
 import copy
@@ -22,7 +22,7 @@ class FeedbackPage(DockPage):
         v.addLayout(row(self.kind, None))
         self.box, a = frame(); v.addWidget(self.box); self.start_cb = combo([]); self.start_cb.setMinimumWidth(230); self.where = combo([t("только главное место", "main seat only"), t("все точки, микрофон переставлять", "all positions, move the microphone")])
         a.addLayout(row(label(t("Начать с", "Start from"), "muted"), self.start_cb, label(t("Мерить", "Measure"), "muted"), self.where, None, self.mk_go()))
-        self.it, self.tol, self.gen = num(3, 1, 10, 0, w=80), num(1, 0.2, 5, 1, t(" дБ", " dB"), w=90, tip=t("Насколько замер должен сойтись с прогнозом. Полоса вокруг целевой кривой здесь ни при чём, она задаётся на «Оптимизации».", "How closely the measurement must match the prediction. This is not the band around the target curve; that is set on Optimization.")), num(200, 50, 3000, 0, "", 50, w=90)
+        self.it, self.tol, self.gen = num(3, 1, 10, 0, w=80), num(1, 0.2, 5, 1, t(" дБ", " dB"), w=90, tip=t("Насколько замер должен сойтись с прогнозом. Полоса вокруг целевой кривой здесь ни при чём, она задаётся на «Оптимизации».", "How closely the measurement must match the prediction. This is not the band around the target curve; that is set on Optimization.")), num(100, 50, 3000, 0, "", 50, w=90)
         self.tr_ = check(t("Переносить разницу тракта на другие точки", "Apply path differences to other positions"), True, tip=t("Задержка, уровень и полярность от места не зависят, поэтому найденная поправка верна и для остальных точек.", "Delay, level and polarity do not depend on the seat, so the correction holds for the other positions."))
         a.addLayout(row(label(t("Кругов до", "Rounds up to"), "muted"), self.it, label(t("Совпадение до", "Match within"), "muted"), self.tol, label(t("Поколений", "Generations"), "muted"), self.gen, self.tr_, None))
         self.fold = W.QWidget(); self.fl = label("", "muted"); r = row(label(t("Папка для файлов фильтров:", "Folder for filter files:"), "muted"), self.fl, button(t("Выбрать", "Choose"), self.folder), None); r.setContentsMargins(0, 0, 0, 0); self.fold.setLayout(r); a.addWidget(self.fold)
@@ -95,7 +95,7 @@ class FeedbackPage(DockPage):
             return FB.run(p, rig, cfg, start_params=start, progress=job.progress, stop=job.stop_ev.is_set, on_data=lambda *a: job.data.emit(a))
         self.on = True
         if job.start(work, self.finish, self.failed):
-            if auto:                            # до конца работы в пресете лежит неизвестно какой круг
+            if auto:                            # until the job ends, nobody knows which round is in the preset
                 app.cfg.state.pop(app.cfg.key(), None); app.cfg.save()
             self.buttons()
         else:
@@ -148,7 +148,7 @@ class FeedbackPage(DockPage):
         self.app.changed(t("Фидбэк: ", "Feedback: ") + name); fill(self.tab, rows)
         self.res.setText((t("Замер совпал с прогнозом. ", "The measurement matches the prediction. ") if r["converged"] else t("Допуск не достигнут, оставлены последние замеренные фильтры. ", "Tolerance not reached; the last measured filters are kept. ")) + t(f"Сценарий «{name}» уже в эквалайзере.", f"Scenario “{name}” is already in the equalizer.")); self.res.setStyleSheet(f"color: {B.GOOD if r['converged'] else B.WARN};")
 
-    # ---- проверка
+    # ---- verification
     def measure(self):
         app = self.app; pid = self.p.mlp_id()
         if not app.need_hw() or not pid:

@@ -1,4 +1,4 @@
-"""Основа интерфейса Lime Align: темы, общие элементы, графики, страница с панелями."""
+"""Foundation of the Lime Align interface: themes, shared elements, charts, a page with panels."""
 from __future__ import annotations
 
 import math
@@ -11,12 +11,12 @@ from PySide6 import QtCore, QtGui, QtWidgets as W
 from PySide6.QtCore import Qt
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VERSION = "1.0 beta 11"
+VERSION = "1.0 beta 12"
 AUTHOR = "SubstituteCrane"
 REPO = "https://github.com/SubstituteCrane/LimeAlign"
-BEER = ""                       # страница пожертвований; пока пусто, кнопки нет
+BEER = ""                       # donation page; while it is empty there is no button
 APP = "Lime Align"
-# Палитры: одинаковые имена, тёмная — по умолчанию. ACC — акцент для текста и линий, LIME — заливка кнопок
+# Palettes: the same names, dark is the default. ACC is the accent for text and lines, LIME fills the buttons
 THEMES = {
     "dark": dict(BG="#101419", BAR="#161b21", PANEL="#1a2027", FIELD="#0d1115", LINE="#2b333d", BTN="#242c35", ALT="#11161b", HOVER="#4a5665",
                  OFF="#59636f", FG="#e8ecf0", MUTED="#8d97a3", LIME="#a6dc4c", LIME2="#bbec66", ACC="#a6dc4c", SEL="#26331d", SEG="#2c3a22", SEGL="#55762c",
@@ -97,6 +97,8 @@ QScrollBar::handle:vertical {{ background: {SCROLL}; border-radius: 5px; min-hei
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; }}
 QScrollBar::handle:horizontal {{ background: {SCROLL}; border-radius: 5px; min-width: 30px; }}
+QPushButton#fold {{ background: transparent; border: none; text-align: left; padding: 2px 0; font-size: 11pt; font-weight: 600; }}
+QPushButton#fold:hover {{ color: {ACC}; }}
 QMenu {{ background: {PANEL}; border: 1px solid {LINE}; }} QMenu::item:selected {{ background: {SEG}; }}
 """
 
@@ -107,7 +109,7 @@ def set_theme(name):
 
 
 def paint(app):
-    """Цвета текущей темы для всего приложения."""
+    """Colours of the current theme for the whole application."""
     pal = QtGui.QPalette(); R = QtGui.QPalette.ColorRole
     for r, c in ((R.Window, BG), (R.Base, FIELD), (R.Button, BTN), (R.Text, FG), (R.WindowText, FG), (R.ButtonText, FG), (R.PlaceholderText, MUTED),
                  (R.Highlight, LIME), (R.HighlightedText, "#14200a")):
@@ -115,7 +117,7 @@ def paint(app):
     app.setPalette(pal); app.setStyleSheet(qss())
 
 
-# ------------------------------------------------------------------ мелочи
+# ------------------------------------------------------------------ small things
 def label(text, name=None, wrap=False):
     x = W.QLabel(text)
     if name:
@@ -148,7 +150,7 @@ def row(*items, spacing=8):
 
 
 class Lime(W.QWidget):
-    """Лайм в шапке: крутится, пока идёт расчёт, и недолго при запуске."""
+    """The lime in the header: it spins while something is being computed, and briefly at the start."""
 
     def __init__(self, size=30):
         super().__init__()
@@ -172,7 +174,7 @@ class Lime(W.QWidget):
 
 
 class Segments(W.QWidget):
-    """Переключатель «одно из нескольких»."""
+    """A "one of several" switch."""
     changed = QtCore.Signal(str)
 
     def __init__(self, items, value):
@@ -190,9 +192,9 @@ class Segments(W.QWidget):
         self.btn[k].setChecked(True); self._pick(k)
 
 
-# ------------------------------------------------------------------ графики
+# ------------------------------------------------------------------ charts
 class HzAxis(pg.AxisItem):
-    """Логарифмическая ось частоты с привычными отметками; при увеличении добавляет промежуточные."""
+    """Logarithmic frequency axis with the usual marks; adds intermediate ones when zoomed in."""
     MAJOR = (10, 15, 20, 30, 40, 50, 60, 80, 100, 120, 150, 200, 300)
 
     def tickValues(self, a, b, _size):
@@ -207,8 +209,31 @@ class HzAxis(pg.AxisItem):
         return [f"{10 ** v:.4g}" for v in values]
 
 
+_marks = {}
+
+
+def draw_mark(p, r, color, dash=False):
+    """Sign of a curve in the rectangle r: a full square for a solid line, a square cut along the diagonal with one pale half for a dashed one."""
+    c = QtGui.QColor(color); p.save(); p.setPen(Qt.PenStyle.NoPen)
+    if not dash:
+        p.setBrush(c); p.drawRect(r)
+    else:
+        pale = QtGui.QColor(c); pale.setAlphaF(0.30 if THEME == "dark" else 0.36); a, b, d, e = r.topLeft(), r.topRight(), r.bottomLeft(), r.bottomRight()
+        p.setBrush(pale); p.drawPolygon([e, d, b]); p.setBrush(c); p.drawPolygon([a, b, d])
+    p.restore()
+
+
+def mark(color, dash=False):
+    """The same sign as an image for rich text: sharp at any screen scale."""
+    k = (color, bool(dash), THEME)
+    if k not in _marks:
+        im = QtGui.QImage(80, 80, QtGui.QImage.Format.Format_ARGB32_Premultiplied); im.fill(0); p = QtGui.QPainter(im); p.setRenderHint(p.RenderHint.Antialiasing); draw_mark(p, QtCore.QRectF(4, 4, 72, 72), color, dash); p.end()
+        ba = QtCore.QByteArray(); bf = QtCore.QBuffer(ba); bf.open(QtCore.QIODevice.OpenModeFlag.WriteOnly); im.save(bf, "PNG"); _marks[k] = f"<img width=11 height=11 style='vertical-align: middle' src='data:image/png;base64,{bytes(ba.toBase64()).decode()}'>"
+    return _marks[k]
+
+
 class Chart(pg.PlotWidget):
-    """График с перекрестием: колесо — масштаб, перетаскивание — сдвиг, двойной щелчок — вернуть вид."""
+    """Chart with a crosshair: the wheel zooms, dragging pans, a double click restores the view."""
 
     def __init__(self, ylabel="", unit="дБ", decimals=1, logx=True, xunit=None):
         super().__init__(**({"axisItems": {"bottom": HzAxis("bottom")}} if logx else {}), background=PANEL)
@@ -220,7 +245,7 @@ class Chart(pg.PlotWidget):
         pi.getAxis("left").setWidth(52)
         if ylabel:
             self.setLabel("left", ylabel, color=MUTED)
-        self.lines = []; self.reader = None; self.home = None; self.links = []; self.grips = []
+        self.lines = []; self.dashed = {}; self.reader = None; self.home = None; self.links = []; self.grips = []
         pen = pg.mkPen(CROSS, width=1)
         self.v, self.h = pg.InfiniteLine(angle=90, pen=pen), pg.InfiniteLine(angle=0, pen=pen)
         for x in (self.v, self.h):
@@ -237,7 +262,7 @@ class Chart(pg.PlotWidget):
         for i in list(self.getPlotItem().items):
             if i not in (self.v, self.h):
                 self.removeItem(i)
-        self.lines = []
+        self.lines = []; self.dashed = {}
         for g in [g for g in self.grips if not getattr(g, "keep", False)]:
             self.grips.remove(g); g.drop()
 
@@ -245,10 +270,10 @@ class Chart(pg.PlotWidget):
         c = QtGui.QColor(color); c.setAlphaF(alpha)
         pen = pg.mkPen(c, width=width, style=Qt.PenStyle.DashLine if dash else Qt.PenStyle.SolidLine)
         item = pg.PlotDataItem(np.log10(f) if self.logx else f, y, pen=pen, antialias=True, connect=connect or "finite"); item.setZValue(z)
-        self.addItem(item); self.lines.append((name, np.asarray(f), np.asarray(y), color)); return item
+        self.addItem(item); self.lines.append((name, np.asarray(f), np.asarray(y), color)); self.dashed[(name, color)] = dash; return item
 
     def band(self, f, lo, hi, color, alpha=0.13):
-        """Полупрозрачная полоса под кривыми."""
+        """Translucent band under the curves."""
         c = QtGui.QColor(color); c.setAlphaF(alpha); x = np.log10(f) if self.logx else f; a, b = pg.PlotDataItem(x, lo), pg.PlotDataItem(x, hi); q = pg.FillBetweenItem(a, b, brush=pg.mkBrush(c)); q.setZValue(-4); self.addItem(q, ignoreBounds=True); q.ends = (a, b); return q
 
     def view(self, f0, f1, y0, y1):
@@ -275,19 +300,19 @@ class Chart(pg.PlotWidget):
             return self._hide()
         q = vb.mapSceneToView(pos); x, y = q.x(), q.y(); f = 10 ** x if self.logx else x
         self.v.setPos(x); self.h.setPos(y); self.v.show(); self.h.show()
-        for c in self.links:                         # на соседнем графике — та же частота
+        for c in self.links:                         # the same frequency on the neighbouring chart
             c.v.setPos(x); c.v.show()
         if self.reader:
             rows = self.reader(f, y)
         else:
             rows = [f"<b>{f:.1f} {self.xunit}</b> &nbsp; {y:.{self.dec}f} {self.unit}"]
-            out = {}                                 # одна строка на кривую: уровень и, если есть, фаза
+            out = {}; ds = {}                        # one line per curve: the level and, if there is one, the phase
             for src in sorted([self] + self.links, key=lambda c: c.dec == 0):
                 for n, ff, yy, col in src.lines:
                     v = np.interp(f, ff, yy) if ff[0] <= f <= ff[-1] else np.nan
                     if np.isfinite(v):
-                        out.setdefault((n, col), []).append(f"<b>{v:.{src.dec}f}</b> {src.unit}")
-            rows += [f"<span style='color:{c}'>■</span> {n[:26]} &nbsp;" + " &nbsp;".join(v) for (n, c), v in out.items()]
+                        ds.setdefault((n, col), src.dashed.get((n, col), False)); out.setdefault((n, col), []).append(f"<b>{v:.{src.dec}f}</b> {src.unit}")
+            rows += [f"{mark(c, ds[(n, c)])} {n[:26]} &nbsp;" + " &nbsp;".join(v) for (n, c), v in out.items()]
         self.tip.setText("<br>".join(rows)); self.tip.adjustSize()
         r = self.rect(); p = self.mapFromScene(pos)
         tx = p.x() + 18 if p.x() + 18 + self.tip.width() < r.width() - 6 else p.x() - 18 - self.tip.width()
@@ -296,8 +321,8 @@ class Chart(pg.PlotWidget):
 
 
 class Grip(pg.GraphicsObject):
-    """Ручка внизу перетаскиваемой линии: видно, что её можно взять, и попасть легко. Размер в пикселях, от масштаба не зависит."""
-    R = 7                                           # на столько пикселей в стороны от линии её ещё можно схватить
+    """Handle at the bottom of a draggable line: it shows that the line can be taken and is easy to hit. Sized in pixels, independent of the zoom."""
+    R = 7                                           # the line can still be grabbed this many pixels to each side
 
     def __init__(self, chart, line, move=None, done=None, blocked=None):
         super().__init__(); self.chart, self.line = chart, line; self.move = move or line.setPos; self.done, self.blocked = done, blocked; self.on = True; self.hot = self.drag = False; self.vb = chart.getPlotItem().vb; self.height = 100.0; self.up = 0
@@ -314,7 +339,7 @@ class Grip(pg.GraphicsObject):
             self.scene().removeItem(self)
 
     def allow(self, on):
-        """Во время расчёта линию двигать нельзя: ручка гаснет."""
+        """The line cannot be moved during a run: the handle goes dim."""
         self.on = on; self.setOpacity(1.0 if on else 0.3); self.setCursor(Qt.CursorShape.PointingHandCursor if on else Qt.CursorShape.ArrowCursor); self.light(False)
 
     def place(self, *_a):
@@ -363,7 +388,7 @@ class Grip(pg.GraphicsObject):
 
 
 def wrap_phase(f, H):
-    """Фаза в градусах со строго вертикальными переходами через ±180°."""
+    """Phase in degrees with strictly vertical jumps through ±180°."""
     y = np.degrees(np.angle(H)); f = np.asarray(f, float)
     j = np.nonzero(np.abs(np.diff(y)) > 180)[0]
     if len(j):
@@ -374,13 +399,13 @@ def wrap_phase(f, H):
     return f, y
 
 
-# ------------------------------------------------------------------ страницы
+# ------------------------------------------------------------------ pages
 class DockPage(W.QMainWindow):
-    """Страница с графиком в центре и панелями, которые можно перетащить, открепить или закрыть."""
+    """A page with a chart in the middle and panels that can be dragged, detached or closed."""
 
     def __init__(self, app):
         super().__init__()
-        self.app = app; self.setObjectName("page"); self.docks = []; self.setAnimated(False)        # иначе при возврате панели на миг встают криво
+        self.app = app; self.setObjectName("page"); self.docks = []; self.setAnimated(False)        # otherwise the panels stand crooked for a moment when they come back
         self.log_boxes = []
         self.setWindowFlags(Qt.WindowType.Widget); self.setDockNestingEnabled(True)
         self.setTabPosition(Qt.DockWidgetArea.AllDockWidgetAreas, W.QTabWidget.TabPosition.North)
@@ -390,7 +415,7 @@ class DockPage(W.QMainWindow):
         return self.app.project
 
     def dock(self, title, widget, area, scroll=False):
-        d = W.QDockWidget(title, self); d.setObjectName(f"dock{len(self.docks)}")        # не зависит от языка: по имени Qt узнаёт панель
+        d = W.QDockWidget(title, self); d.setObjectName(f"dock{len(self.docks)}")        # does not depend on the language: Qt recognises the panel by this name
         widget.setObjectName("dock"); widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         if scroll:
             s = W.QScrollArea(); s.setWidgetResizable(True); s.setFrameShape(W.QFrame.Shape.NoFrame)
@@ -399,7 +424,7 @@ class DockPage(W.QMainWindow):
         d.setWidget(widget); self.addDockWidget(area, d); self.docks.append(d); return d
 
     def put_back(self, state):
-        """Расставить панели по сохранённому виду. Сначала спрятать все: иначе Qt оставляет лишнюю полоску вкладок."""
+        """Put the panels where a saved view had them. Hide them all first, otherwise Qt leaves a spare strip of tabs."""
         for d in self.docks:
             d.hide()
         W.QApplication.processEvents(QtCore.QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
@@ -419,8 +444,8 @@ def table(cols):
 
 
 
-# ------------------------------------------------------------------ колесо мыши
-# Над полями колесо листает страницу. Значение оно меняет только после щелчка по полю и пока курсор с него не ушёл.
+# ------------------------------------------------------------------ mouse wheel
+# Over the fields the wheel scrolls the page. It changes a value only after a click on the field and until the cursor leaves it.
 class _Armed:
     armed = False
 
@@ -450,7 +475,7 @@ class Slider(_Armed, W.QSlider):
 
 
 class Combo(W.QComboBox):
-    """Закрытый список колесом не меняется, открытый листается как обычно."""
+    """The wheel does not change a closed list; an open one scrolls as usual."""
 
     def __init__(self):
         super().__init__(); self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -460,7 +485,7 @@ class Combo(W.QComboBox):
 
 
 def num(v, a, b, dec=0, suf="", step=None, tip=None, w=None):
-    """Числовое поле."""
+    """Number field."""
     x = Spin(); x.setRange(a, b); x.setDecimals(dec); x.setSuffix(suf); x.setSingleStep(step or 10 ** -dec); x.setValue(float(v))
     x.setKeyboardTracking(False)
     if tip:
@@ -491,7 +516,7 @@ def combo(items, cur=0, fn=None, tip=None):
 
 
 def frame(title=None, margins=(12, 10, 12, 12)):
-    """Карточка: (виджет, вертикальная раскладка)."""
+    """Card: (widget, vertical layout)."""
     f = W.QFrame(); f.setObjectName("card"); v = W.QVBoxLayout(f); v.setContentsMargins(*margins); v.setSpacing(8)
     if title:
         v.addWidget(label(title, "h"))
@@ -508,7 +533,7 @@ def clear_layout(lay):
 
 
 def fill(tab, rows, colors=None):
-    """Заполнить таблицу строками текста."""
+    """Fill a table with rows of text."""
     tab.setRowCount(len(rows))
     for r, x in enumerate(rows):
         for c, y in enumerate(x):

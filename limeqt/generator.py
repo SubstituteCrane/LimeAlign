@@ -1,4 +1,4 @@
-"""Генератор: тон, свип и шум на выбранный саб. При управлении miniDSP остальные сабы глушатся сами."""
+"""Generator: tone, sweep and noise on the chosen sub. With a miniDSP under control the other subs are muted by themselves."""
 from __future__ import annotations
 
 import time
@@ -82,7 +82,7 @@ class GeneratorWindow(W.QDialog):
                 self.gen = g; QtCore.QMetaObject.invokeMethod(self, "started", Qt.ConnectionType.QueuedConnection)
                 while not job.stop_ev.is_set():
                     if rig.dsp is not None and self.cur != self.want:
-                        w = self.want; g.on = False; time.sleep(0.3)        # сначала тишина, потом переключение
+                        w = self.want; g.on = False; time.sleep(0.3)        # silence first, then the switch
                         rig.solo(w); self.cur = w
                     g.on = True; time.sleep(0.05)
             finally:

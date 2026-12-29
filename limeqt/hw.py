@@ -1,4 +1,4 @@
-"""Настройки компьютера и доступ к железу: микрофон, выход, miniDSP. Плюс фоновый исполнитель."""
+"""Settings of this computer and access to the hardware: microphone, output, miniDSP. Plus the background worker."""
 from __future__ import annotations
 
 import copy
@@ -18,11 +18,11 @@ from .base import APP, t
 
 HOME = os.path.expanduser("~")
 CONFIG = os.path.join(HOME, ".limealign_qt.json")
-OLD_CONFIG = os.path.join(HOME, ".subopt.json")          # прежняя программа: настройки оборудования берутся оттуда один раз
+OLD_CONFIG = os.path.join(HOME, ".subopt.json")          # the previous program: hardware settings are taken from there once
 HW_DEFAULT = dict(enabled=False, backend="soundcard", in_dev="", out_dev="", in_ch=1, n_out=8, sub_ch=4, ref_ch=3, cal_path="", cal_path0="", exclusive=False, shared="off", shared_in="1",
                   sweep=asdict(M.SweepSettings()), dsp_mode="manual", exe="", dev_index="", preset=1, subsonic=True, fb_folder="",
                   routing_on=False, dsp_fs="96000", dsp_kind="mini", apo_dir="", apo_src="LFE")
-APO = False                     # сабами управляет Equalizer APO; обновляется из настроек
+APO = False                     # the subs are controlled by Equalizer APO; updated from the settings
 INPUTS = {"1": [0], "2": [1], "12": [0, 1]}
 
 
@@ -36,13 +36,13 @@ def _read(path):
 
 
 def system_lang():
-    """Первый запуск: русский, если на нём интерфейс системы, иначе английский."""
+    """First start: Russian if the system interface is in Russian, otherwise English."""
     ui = QtCore.QLocale.system().uiLanguages()
     return "ru" if ui and ui[0].lower().replace("_", "-").split("-")[0] == "ru" else "en"
 
 
 class Config:
-    """Один файл в домашней папке: тема, язык, оборудование, калибровка микрофонов, «ноль» уровней по пресетам."""
+    """One file in the home folder: theme, language, hardware, microphone calibration, matched levels per preset."""
 
     def __init__(self):
         d = _read(CONFIG)
@@ -51,9 +51,9 @@ class Config:
         self.hw = copy.deepcopy(HW_DEFAULT); src = d.get("hardware") or _read(OLD_CONFIG).get("hardware") or {}
         self.hw.update({k: v for k, v in src.items() if k in HW_DEFAULT})
         sw = asdict(M.SweepSettings()); sw.update({k: v for k, v in (src.get("sweep") or {}).items() if k in sw}); self.hw["sweep"] = sw
-        self.mic = d.get("mic", {})             # микрофон -> dict(offset, date, weight)
-        self.zero = d.get("zero", {})           # пресет -> {выход: дБ}: выровненные уровни, «ноль» программы
-        self.state = d.get("state", {})         # пресет -> dict(clean, scenario, time): что программа туда записала
+        self.mic = d.get("mic", {})             # microphone -> dict(offset, date, weight)
+        self.zero = d.get("zero", {})           # preset -> {output: dB}: matched levels, the program's "zero"
+        self.state = d.get("state", {})         # preset -> dict(clean, scenario, time): what the program wrote there
         self.flags = d.get("flags", {}); self.recent = d.get("recent", ""); self.own_eq = bool(d.get("own_eq")); self.sync()
 
     def sync(self):
@@ -71,9 +71,19 @@ class Config:
                 json.dump(d, fh, ensure_ascii=False, indent=1)
             os.replace(tmp, CONFIG)
         except OSError:
-            pass                                # не запомнится, но работать не мешает
+            pass                                # it will not be remembered, but work goes on
 
-    # ---- пресет miniDSP
+    def reset_hw(self):
+        """Hardware settings back to the defaults, in place: other pages hold the same dictionary. The old file is kept as .bak."""
+        self.save()
+        try:
+            with open(CONFIG, encoding="utf-8") as a, open(CONFIG + ".bak", "w", encoding="utf-8") as b:
+                b.write(a.read())
+        except OSError:
+            pass
+        self.hw.clear(); self.hw.update(copy.deepcopy(HW_DEFAULT)); self.save()
+
+    # ---- miniDSP preset
     def key(self):
         if self.hw["dsp_kind"] == "apo":
             return ("sim/" if self.hw["backend"] == "sim" else "") + "apo/" + self.hw["apo_src"]
@@ -95,7 +105,7 @@ def dsp_name():
 
 
 def place(app):
-    """Куда пишем: «пресет 1 miniDSP» или «Equalizer APO»."""
+    """Where we write: "miniDSP preset 1" or "Equalizer APO"."""
     pr = app.cfg.hw["preset"]; return "Equalizer APO" if APO else t(f"пресет {pr} miniDSP", f"miniDSP preset {pr}")
 
 
@@ -108,13 +118,13 @@ def clash_text():
 
 
 def auto_dsp(app):
-    """miniDSP управляется программой (или симулятор). Со своим эквалайзером — никогда."""
+    """The program controls the miniDSP (or the simulator). Never with an own equalizer."""
     hw = app.cfg.hw
     return bool(hw["enabled"]) and not own_eq(app.project) and (hw["backend"] == "sim" or (apo_ready(hw) if hw["dsp_kind"] == "apo" else hw["dsp_mode"] == "cli"))
 
 
 def out_of(project, s):
-    if APO:                                     # номер канала 7.1: сначала LFE, потом боковые и тылы
+    if APO:                                     # 7.1 channel number: LFE first, then sides and rears
         c = s.get("apo_ch"); return CHANNELS.index(c) if c in CHANNELS else [3, 6, 7, 4, 5][min(4, project.subs.index(s))]
     txt = str(s.get("output") or "").strip().split()
     try:
@@ -125,20 +135,20 @@ def out_of(project, s):
 
 
 def outputs_clash(project):
-    """Два саба на одном выходе: записать разные фильтры нельзя."""
+    """Two subs on one output: different filters cannot be written."""
     o = [out_of(project, s) for s in project.subs]
     return len(set(o)) != len(o)
 
 
 def sync_zero(app):
-    """Выровненные уровни пресета действуют в любом проекте: взять их из настроек программы."""
+    """Matched levels of a preset hold for any project: take them from the program settings."""
     p = app.project; z = app.cfg.zero.get(app.cfg.key())
     if z is None or not auto_dsp(app):
         return False
     new = {s["id"]: float(z[str(out_of(p, s))]) for s in p.subs if abs(float(z.get(str(out_of(p, s)), 0.0))) > 1e-6}
     if new == p.trim:
         return False
-    for m in p.measurements:                    # запомнить, при каком уровне сняты старые замеры
+    for m in p.measurements:                    # remember the level at which the old measurements were made
         if m.source and m.source.startswith("sub:"):
             m.meta.setdefault("trim", p.trim.get(m.source.split(":", 1)[1], 0.0))
     p.trim = new; p.matched = p.matched or dict(mode="", gains=dict(new), in_dsp=True)
@@ -156,7 +166,7 @@ def sweep_settings(hw):
 
 
 def shared(app):
-    """Есть ли куда писать общий PEQ: dict(n, f_max) или None. f_max — если через тот же вход идут и колонки."""
+    """Is there a place for the shared PEQ: dict(n, f_max) or None. f_max when the speakers use the same input."""
     dev = device.active(app.project.settings); hw = app.cfg.hw
     if dev:
         return dict(n=int(dev["n_shared"]), f_max=0.0) if dev["n_shared"] else None
@@ -166,7 +176,7 @@ def shared(app):
 
 
 def shared_inputs(app):
-    """Входы miniDSP, на которые пишется общий PEQ; None — входы не трогать."""
+    """miniDSP inputs that get the shared PEQ; None: leave the inputs alone."""
     hw = app.cfg.hw; p = app.project
     if own_eq(p) or APO or hw["shared"] == "off":
         return None
@@ -176,13 +186,13 @@ def shared_inputs(app):
 
 
 def shared_ap(app):
-    """Можно ли перенести общий all-pass (стык с колонками) туда же: через вход не должны идти сами колонки."""
+    """Whether the shared all-pass (blend with the speakers) may go there too: the speakers themselves must not use the input."""
     dev = device.active(app.project.settings)
     return bool(shared(app)) and (dev["n_ap"] > 0 if dev else app.cfg.hw["shared"] == "subs" or APO)
 
 
 def cal_file(hw, near=False):
-    """Вблизи микрофон смотрит на диффузор (0°), на местах — в потолок (90°). Нет нужного файла — берётся другой."""
+    """Close up the microphone points at the cone (0°), at the seats at the ceiling (90°). If the right file is missing, the other one is used."""
     a, b = hw.get("cal_path", ""), hw.get("cal_path0", ""); return (b or a) if near else (a or b)
 
 
@@ -197,8 +207,8 @@ def load_cal(hw, near=False):
 
 
 def mic_offset(cfg, cal):
-    """(дБ, как получено): дБ SPL = дБFS + offset. 'meter' — по шумомеру, 'file' — примерно, None — нет."""
-    n = cfg.hw["in_dev"] or "default"; c = cfg.mic.get(n) or cfg.mic.get(n.rsplit(" · ", 1)[0])      # раньше имя хранилось без способа вывода
+    """(dB, how it was obtained): dB SPL = dBFS + offset. 'meter': matched to a meter, 'file': approximate, None: none."""
+    n = cfg.hw["in_dev"] or "default"; c = cfg.mic.get(n) or cfg.mic.get(n.rsplit(" · ", 1)[0])      # earlier the name was stored without the audio API
     if c:
         return float(c["offset"]), "meter"
     corr = float(cfg.hw["sweep"].get("mic_correction_db", 0.0))
@@ -210,7 +220,7 @@ def mic_offset(cfg, cal):
 
 
 class DemoRoom:
-    """Симулятор: отвечает замерами текущего проекта в точке, где «стоит микрофон»."""
+    """Simulator: answers with the measurements of the current project at the position where the microphone "stands"."""
     OWN = ("builtin", "feedback", "feedback-corrected")
 
     def __init__(self, project, rig_ref, sim):
@@ -233,14 +243,14 @@ class DemoRoom:
                 self.room.add_sub(rig.sub_channel, rig.out_of(s["id"]), m.freq, m.H * self.g * 10 ** (-m.meta.get("trim", 0.0) / 20))
         if rig.ref_channel is not None:
             self.room.add_ref(rig.ref_channel)
-        f = np.arange(0, 24001, 2.0); s = 1j * f / 45          # колонки: спад ниже 45 Гц, правая чуть ближе и громче
+        f = np.arange(0, 24001, 2.0); s = 1j * f / 45          # speakers: roll-off below 45 Hz, the right one slightly closer and louder
         for k, (dt, g) in dict(L=(0.35, 1.0), R=(-0.12, 1.15), C=(0.0, 1.0)).items():
             if MM.SPEAKERS[k] - 1 not in (rig.ref_channel, rig.sub_channel):
                 self.room.add_speaker(MM.SPEAKERS[k] - 1, f, 0.05 * g * s ** 2 / (s ** 2 + 1.41 * s + 1) * np.exp(-2j * np.pi * f * dt / 1000))
         return self.room.playrec(stim, fs, extra_s)
 
 
-SIM = {}                                        # состояние «miniDSP» симулятора переживает отдельные операции
+SIM = {}                                        # the state of the simulated miniDSP outlives single operations
 
 
 def make_rig(app, folder=None, near=False):
@@ -252,7 +262,7 @@ def make_rig(app, folder=None, near=False):
     if near and fn and not hw["cal_path0"]:
         job.log(t("Файл калибровки 0° не задан, взят 90°. На басу разница между ними мала.", "The 0° calibration file is not set; the 90° one is used. In the bass they hardly differ."))
     off, how = mic_offset(cfg, cal)
-    if how == "meter":                          # калибровка по шумомеру действует и на свипы
+    if how == "meter":                          # calibration with a sound level meter applies to the sweeps too
         if cal is not None and cal.sens is not None:
             st.mic_correction_db = off - 94.0 + cal.sens
         else:
@@ -295,7 +305,7 @@ def make_rig(app, folder=None, near=False):
 
 
 class Job(QtCore.QObject):
-    """Одна фоновая работа на всю программу: микрофон и miniDSP общие. Вопросы задаются в главном окне."""
+    """One background job for the whole program: the microphone and the miniDSP are shared. Questions are asked in the main window."""
     logged = QtCore.Signal(str); statused = QtCore.Signal(str, float); progressed = QtCore.Signal(str, float)
     busy_changed = QtCore.Signal(bool); data = QtCore.Signal(object)
     _ask = QtCore.Signal(str, bool, object, object); _end = QtCore.Signal(object, object, object)
@@ -309,7 +319,7 @@ class Job(QtCore.QObject):
         return self._on
 
     def start(self, fn, done=None, fail=None, mic=True):
-        """mic=False — работа не трогает микрофон: SPL-метр продолжает слушать сам."""
+        """mic=False: the job does not touch the microphone, and the SPL meter keeps listening by itself."""
         if self._on:
             self.win.say(t("Сначала дождитесь конца текущей работы.", "Wait for the current job to finish.")); return False
         self._on = True; self.mic = mic; self.stop_ev.clear(); self.rig = None
@@ -318,11 +328,11 @@ class Job(QtCore.QObject):
             res = err = None
             try:
                 res = fn()
-            except Exception as e:              # noqa: BLE001 — причину показываем человеку
+            except Exception as e:              # noqa: BLE001 — the reason is shown to the person
                 err = str(e) or type(e).__name__
             finally:
                 if self.rig is not None:
-                    self.rig.release()          # сабы не должны остаться выключенными
+                    self.rig.release()          # the subs must not stay muted
             self._end.emit((done, fail), res, err)
         self.th = threading.Thread(target=run, daemon=True); self.th.start(); self.busy_changed.emit(True); return True
 
@@ -345,7 +355,7 @@ class Job(QtCore.QObject):
             except Exception:                   # noqa: BLE001
                 pass
 
-    # ---- из фонового потока
+    # ---- from the background thread
     def _q(self, text, retry):
         ev, box = threading.Event(), {}
         self._ask.emit(text, retry, ev, box)
@@ -376,7 +386,7 @@ class Job(QtCore.QObject):
 
 
 def store_measurement(app, res, pid, source, near=False):
-    """Свип → замер проекта; прежний замер того же места исключается, а не удаляется."""
+    """Sweep → project measurement; the previous one of the same place is excluded, not deleted."""
     fo, H, st, r = res; p = app.project; p._n += 1
     name = f"{p.pos(pid)['name']}-{app.source_title(source)} ({t('встроенный', 'built-in')})"
     rig = app.job.rig

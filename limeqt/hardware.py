@@ -1,4 +1,4 @@
-"""Страница «Оборудование»: звук, свип, miniDSP или свой эквалайзер."""
+"""Hardware page: audio, sweep, miniDSP or an own equalizer."""
 from __future__ import annotations
 
 import os
@@ -22,7 +22,7 @@ class HardwarePage(DockPage):
         f, a = frame(); v.addWidget(f); self.en = check(t("Разрешить доступ к микрофону, звуковому выходу и miniDSP или Equalizer APO", "Allow access to the microphone, audio output and miniDSP or Equalizer APO"), hw["enabled"], lambda _=0: self.save()); a.addWidget(self.en)
         a.addWidget(label(t("Выключено — программа работает только с файлами. Интернет и права администратора не нужны никогда.", "When off, the program works with files only. It never needs the internet or administrator rights."), "muted", True))
         g = W.QGridLayout(); g.setSpacing(8); v.addLayout(g); v.addStretch(1)
-        # --- звук
+        # --- audio
         f, a = frame(t("Звук", "Audio")); g.addWidget(f, 0, 0, 2, 1); self.back = Segments([("soundcard", t("Звуковая карта", "Sound card")), ("sim", t("Симулятор", "Simulator"))], hw["backend"]); self.back.changed.connect(lambda _k: self.save()); a.addLayout(row(self.back, None))
         self.simnote = label(t("Симулятор отвечает замерами открытого проекта. Железо не нужно, звук не играет: можно попробовать всё без риска.", "The simulator answers with the measurements of the open project. No hardware, no sound: try everything safely."), "muted", True); a.addWidget(self.simnote)
         self.real = W.QWidget(); q = W.QGridLayout(self.real); q.setContentsMargins(0, 0, 0, 0); a.addWidget(self.real); self.f = {}
@@ -42,7 +42,7 @@ class HardwarePage(DockPage):
             w.setToolTip(f"<p>{tip}</p>"); a.addLayout(row(label(n, "muted"), w, None, button(t("Выбрать", "Choose"), lambda k=k: self.pick_cal(k), tip=tip), button("✕", lambda k=k: self.set_cal("", k), tip=t("Убрать", "Remove"))))
         self.excl = check(t("Монопольный режим WASAPI", "WASAPI exclusive mode"), hw["exclusive"], lambda _=0: self.save(), t("Звук идёт мимо микшера и «улучшений» Windows, другие программы в это время молчат. Для устройств, у которых в названии WASAPI. С Equalizer APO не работает: звук прошёл бы мимо его фильтров.", "Sound bypasses the Windows mixer and enhancements; other programs stay silent meanwhile. For devices with WASAPI in the name. Not with Equalizer APO: the sound would bypass its filters.")); a.addWidget(self.excl)
         a.addWidget(label(t("Уровень в дБ SPL", "Level in dB SPL"), "muted")); self.spl = label("", None, True); a.addWidget(self.spl); a.addLayout(row(button(t("Калибровать в SPL-метре", "Calibrate in the SPL meter"), app.open_spl), button(t("Сбросить", "Reset"), self.drop_spl), None)); a.addStretch(1)
-        # --- эквалайзер
+        # --- equalizer
         f, a = frame(t("Чем управляем сабами", "What controls the subs")); g.addWidget(f, 0, 1); self.eq = Segments([("mini", "miniDSP"), ("apo", "Equalizer APO"), ("own", t("Свой эквалайзер", "Own equalizer"))], "mini"); self.eq.changed.connect(self.pick_eq); a.addLayout(row(self.eq, None))
         self.mini = W.QWidget(); m = W.QVBoxLayout(self.mini); m.setContentsMargins(0, 0, 0, 0); m.setSpacing(8); a.addWidget(self.mini)
         self.dm = Segments([("cli", t("Сама по USB", "By itself over USB")), ("manual", t("Вручную, файлами", "Manually, with files"))], hw["dsp_mode"]); self.dm.changed.connect(lambda _k: self.save()); m.addLayout(row(self.dm, None))
@@ -58,14 +58,14 @@ class HardwarePage(DockPage):
         self.adir = label("", None, True); m.addWidget(self.adir); m.addLayout(row(button(t("Выбрать папку config", "Choose the config folder"), self.pick_apo), button(t("Показать файл", "Show the file"), self.show_apo), button(t("Отключить", "Turn off"), self.off_apo, tip=t("Equalizer APO перестанет обрабатывать сабы, пока вы не загрузите сценарий снова", "Equalizer APO stops processing the subs until you upload a scenario again")), None))
         self.asrc = combo(CHANNELS, CHANNELS.index(hw["apo_src"]), self.save, t("С какого канала брать бас. Проигрыватель и свип отправляют его сюда, обычно это LFE", "Which channel carries the bass. The player and the sweep send it here, usually LFE")); m.addLayout(row(label(t("Бас берётся с канала", "Bass comes from channel"), "muted"), self.asrc, None)); self.ash = check(t("Разрешить общий PEQ для всех сабов", "Allow a shared PEQ for all subs"), hw["shared"] != "off", self.pick_ash, t("Сначала сабы сводятся своими фильтрами, потом общий PEQ выравнивает сумму", "The subs are aligned with their own filters first, then the shared PEQ evens out the sum")); m.addWidget(self.ash); self.azero = label("", None, True); m.addWidget(self.azero); self.azb = button(t("Сбросить выровненный gain", "Reset the matched gain"), self.reset_zero); m.addLayout(row(self.azb, None)); self.awarn = label("", None, True); self.awarn.setStyleSheet(f"color: {B.WARN};"); m.addWidget(self.awarn)
         self.own = W.QWidget(); o = W.QVBoxLayout(self.own); o.setContentsMargins(0, 0, 0, 0); a.addWidget(self.own); self.own_form(o); a.addStretch(1)
-        # --- свип
+        # --- sweep
         f, a = frame(t("Свип", "Sweep")); g.addWidget(f, 1, 1); q2 = W.QGridLayout(); a.addLayout(q2); s = hw["sweep"]; self.sv = {}; hz, sec = t(" Гц", " Hz"), t(" с", " s")
         for i, (k_, n, lo, hi, dec, suf, st) in enumerate((("level_dbfs", t("Уровень", "Level"), -60, M.MAX_LEVEL_DBFS, 1, " dBFS", 1), ("length_s", t("Длительность", "Length"), 1, 60, 1, sec, 1), ("f1", t("От", "From"), 5, 200, 0, hz, 1), ("f2", t("До", "To"), 50, 2000, 0, hz, 10), ("tail_s", t("Хвост", "Tail"), 0.2, 10, 1, sec, 0.5), ("noise_s", t("Замер шума", "Noise time"), 1, 30, 0, sec, 1), ("ir_right_ms", t("Окно импульса", "Impulse window"), 100, 5000, 0, t(" мс", " ms"), 100), ("fs", t("Дискретизация", "Sample rate"), 8000, 192000, 0, hz, 100))):
             x = self.sv[k_] = num(s[k_], lo, hi, dec, suf, st); x.valueChanged.connect(lambda _v: self.save()); q2.addWidget(label(n, "muted"), i // 2, i % 2 * 2); q2.addWidget(x, i // 2, i % 2 * 2 + 1)
-        g.setColumnStretch(0, 1); g.setColumnStretch(1, 1); self.log = LogBox(); self.log.setFixedHeight(110); self.log.hide(); v.addWidget(self.log); self.lock = False
+        g.setColumnStretch(0, 1); g.setColumnStretch(1, 1); self.log = LogBox(); self.log.setFixedHeight(110); self.log.hide(); v.addWidget(self.log); self.rst = button(t("Сбросить настройки оборудования", "Reset the hardware settings"), self.reset_all, tip=t("Вернуть всё на этой странице к начальным значениям. Сначала спросит.", "Return everything on this page to its initial state. It asks first.")); v.addLayout(row(None, self.rst)); self.lock = False
 
     def shared_row(self):
-        """Общий PEQ на входе miniDSP: что через вход идёт, программа узнать не может."""
+        """Shared PEQ on the miniDSP input: the program cannot find out what goes through the input."""
         self.shk = ["off", "subs", "all"]; self.sh = combo([t("не использовать", "not used"), t("через вход идут только сабы", "only subs use the input"), t("через вход идут сабы и колонки", "subs and speakers use the input")], 0, self.pick_shared, t("Общий PEQ на входе одинаково действует на все сабы: их свои фильтры освобождаются для сведения, и результат точнее.", "A shared PEQ on the input acts on all subs equally: their own filters are freed for alignment, and the result is better.")); self.shi = combo([t("вход 1", "input 1"), t("вход 2", "input 2"), t("входы 1 и 2", "inputs 1 and 2")], 0, self.save, t("Вход miniDSP, на который приходит бас", "The miniDSP input that carries the bass")); self.shn = label("", None, True)
         v = W.QVBoxLayout(); v.setSpacing(4); v.addLayout(row(label(t("Общий PEQ на входе", "Shared input PEQ"), "muted"), self.sh, self.shi, None)); v.addWidget(self.shn); return v
 
@@ -128,7 +128,7 @@ class HardwarePage(DockPage):
             return
         self.p.settings.device = {**device.DEFAULT, **(self.p.settings.device or {}), "enabled": k == "own"}; self.app.cfg.own_eq = k == "own"; self.hw["dsp_kind"] = "apo" if k == "apo" else "mini" if k == "mini" else self.hw["dsp_kind"]; self.guess_apo(); self.app.cfg.save(); self.app.hw_changed(); self.app.touch()
 
-    # ---- общее
+    # ---- common
     def refresh(self):
         hw = self.hw; self.lock = True; own = H.own_eq(self.p); apo = hw["dsp_kind"] == "apo" and not own; self.eq.set("own" if own else "apo" if apo else "mini"); self.mini.setVisible(not own and not apo); self.apo.setVisible(apo); self.fill_apo() if apo else None; self.own.setVisible(own); sim = hw["backend"] == "sim"; self.back.set(hw["backend"]); self.dm.set(hw["dsp_mode"]); self.en.setChecked(hw["enabled"]); self.real.setVisible(not sim); self.simnote.setVisible(sim); self.cli.setVisible(hw["dsp_mode"] == "cli" and not sim)
         for k, x in self.f.items():
@@ -190,7 +190,7 @@ class HardwarePage(DockPage):
             except Exception as e:              # noqa: BLE001
                 W.QMessageBox.warning(self, B.APP, tr(str(e))); return
             other = "cal_path0" if k == "cal_path" else "cal_path"; d, n = os.path.split(fn); a, e = os.path.splitext(n)
-            if not self.hw[other]:                  # у UMIK файлы идут парой: 7012345.txt и 7012345_90deg.txt
+            if not self.hw[other]:                  # UMIK files come in pairs: 7012345.txt and 7012345_90deg.txt
                 n2 = a.replace("_90deg", "") + e if k == "cal_path" else a + "_90deg" + e
                 if n2 != n and os.path.isfile(os.path.join(d, n2)):
                     self.hw[other] = os.path.join(d, n2); self.app.say(t(f"Рядом нашёлся и второй файл: {n2}", f"The second file was found next to it: {n2}"))
@@ -214,7 +214,7 @@ class HardwarePage(DockPage):
         if ok and not sim:
             try:
                 n = A.ApoEQ(hw["apo_dir"]).foreign()
-            except Exception:                   # noqa: BLE001 — только подсказка
+            except Exception:                   # noqa: BLE001 — only a hint
                 n = 0
             if n:
                 w.append(t(f"В config.txt есть другие действующие строки: {n}. Они работают вместе с фильтрами сабов, на время замеров их лучше отключить.", f"config.txt has other active lines: {n}. They work together with the sub filters; better turn them off while measuring."))
@@ -248,6 +248,19 @@ class HardwarePage(DockPage):
         if self.app.need_hw():
             from subopt.minidsp_cli import MiniDSPCli
             self.app.job.start(lambda: MiniDSPCli(self.hw["exe"]).probe(), lambda r: self.say("minidsp-rs: " + (str(r).strip() or t("пустой ответ", "empty answer"))), mic=False)
+
+    def reset_all(self):
+        """Everything on this page back to the defaults. Projects, levels, SPL calibration and the record of what is in the presets stay."""
+        app = self.app
+        if not app.idle():
+            return
+        txt = t("Сбросить настройки оборудования?\n\nСбросятся: микрофон, выход и каналы, свип, пути к файлам калибровки, выбор эквалайзера, пресет, папки и доступ к оборудованию.\n\nОстанутся: проекты и замеры, язык и тема, калибровка SPL, выровненные уровни сабов и память о том, что записано в пресеты. В сам эквалайзер ничего не пишется.",
+                "Reset the hardware settings?\n\nReset: microphone, output and channels, sweep, paths to the calibration files, choice of equalizer, preset, folders and access to the hardware.\n\nKept: projects and measurements, language and theme, SPL calibration, matched sub levels and the record of what is in the presets. Nothing is written to the equalizer itself.")
+        if app.choose(txt, t("Сбросить", "Reset"), t("Отмена", "Cancel"), default=1) == 0:
+            app.cfg.reset_hw(); self.devs = None; [x.clear() for x in (self.ind, self.outd)]
+            if self.p.settings.device and self.p.settings.device.get("enabled"):
+                self.p.settings.device = {**self.p.settings.device, "enabled": False}; app.cfg.own_eq = False; app.cfg.save(); app.touch()
+            app.hw_changed(); app.say(t("Настройки оборудования сброшены. Прежние лежат рядом в файле .limealign_qt.json.bak.", "Hardware settings are reset. The old ones are kept next to them in .limealign_qt.json.bak."))
 
     def reset_zero(self):
         from subopt import gainmatch as G

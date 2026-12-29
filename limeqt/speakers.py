@@ -1,4 +1,4 @@
-"""Страница «Колонки»: середина сцены и стык сабов с главными колонками."""
+"""Speakers page: the stage center and the blend of the subs with the main speakers."""
 from __future__ import annotations
 
 import copy
@@ -17,7 +17,7 @@ NAMES = {"L": ("Левая", "Left"), "R": ("Правая", "Right"), "C": ("Ц�
 
 
 class SceneView(W.QWidget):
-    """Вид сверху: колонки, место, куда двигаться."""
+    """Top view: the speakers, the seat, where to move."""
 
     def __init__(self):
         super().__init__(); self.setMinimumHeight(210); self.s = None; self.o = MM.DEFAULT
@@ -45,9 +45,9 @@ class SpeakersPage(DockPage):
         self.kind = Segments([("scene", t("Центр сцены", "Stage center")), ("joint", t("Стык с сабами", "Blend with subs"))], "scene"); self.kind.changed.connect(lambda _k: self.refresh()); v.addLayout(row(self.kind, None, ask(app, "mains")))
         f, a = frame(); v.addWidget(f); self.mb = [button(t("Замерить левую и правую", "Measure left and right"), lambda: self.measure(["L", "R"]), "go")] + [button(t(*NAMES[k]), lambda k=k: self.measure([k])) for k in "LRC"]; a.addLayout(row(*self.mb, None)); self.have = label("", "muted", True); a.addWidget(self.have)
         self.hint = label("", "muted", True); a.addWidget(self.hint); self.st = W.QStackedWidget(); v.addWidget(self.st, 1)
-        # --- сцена
+        # --- stage
         f, a = frame(); self.st.addWidget(f); self.big = label("", "big", True); a.addWidget(self.big); self.todo = label("", None, True); a.addWidget(self.todo); self.view = SceneView(); a.addWidget(self.view, 1); self.lv = label("", "muted", True); a.addWidget(self.lv)
-        # --- стык
+        # --- blend
         f, a = frame(); self.st.addWidget(f); self.kp = label("", "big", True); a.addWidget(self.kp); self.who = Segments([(k, t(*NAMES[k])) for k in "LRC"], "L"); self.who.changed.connect(lambda _k: self.draw()); self.sep = check(t("По отдельности", "Separately"), True, lambda _=0: self.draw()); a.addLayout(row(self.sep, None, self.who))
         self.ch = Chart(t("дБ", "dB"), t("дБ", "dB")); a.addWidget(self.ch, 1); self.steps = label("", None, True); a.addWidget(self.steps); self.sv = button(t("Сохранить как сценарий", "Save as a scenario"), self.save, "go", t("Поправка сабов добавится к фильтрам, потом загрузите сценарий на «Оптимизации»", "The sub correction is added to the filters; then upload the scenario on Optimization"))
         self.chk = button(t("Проверить замером", "Check by measuring"), self.verify, tip=t("Верните в ресивере рабочую частоту раздела, загрузите сценарий и замерьте колонку вместе с сабами", "Restore the working crossover in the receiver, upload the scenario and measure the speaker together with the subs")); a.addLayout(row(self.sv, self.chk, None))
@@ -71,7 +71,7 @@ class SpeakersPage(DockPage):
             x.valueChanged.connect(lambda _v: self.edited())
         return s
 
-    # ---- данные
+    # ---- data
     def o(self):
         return MM.options(self.p.settings)
 
@@ -111,7 +111,7 @@ class SpeakersPage(DockPage):
             return None
         x, y = MM.level(self.m("L")), MM.level(self.m("R")); return MM.scene(a, b, self.o(), None if x is None or y is None else x - y)
 
-    # ---- расчёт
+    # ---- run
     def compute(self):
         self.prm = None
         self.scene() if self.kind.value == "scene" else self.joint(); self.buttons()
@@ -134,7 +134,7 @@ class SpeakersPage(DockPage):
         d = s["level_db"]; self.lv.setText("" if d is None else t("Громкость колонок одинаковая.", "The speakers are equally loud.") if abs(d) < 0.7 else t(f"{'Левая' if d > 0 else 'Правая'} громче на {abs(d):.1f} дБ: сцену тянет к ней. Выровняйте уровни каналов в ресивере.", f"The {'left' if d > 0 else 'right'} one is {abs(d):.1f} dB louder and pulls the stage towards it. Match the channel levels in the receiver."))
 
     def how(self, who, ms):
-        """Что сделать в ресивере. Там обычно задают расстояние: меньше расстояние — больше задержка."""
+        """What to do in the receiver. Distance is usually set there: a smaller distance means more delay."""
         o = self.o(); n = ", ".join(t(*NAMES[k]).lower() for k in who); d = ms / 1000 * MM.C
         return t(f"уменьшите в ресивере расстояние на {d:.2f} м ({n}).", f"reduce the distance in the receiver by {d:.2f} m ({n}).") if o["unit"] == "m" else t(f"добавьте в ресивере задержку {ms:.2f} мс ({n}).", f"add {ms:.2f} ms of delay in the receiver ({n}).")
 
@@ -146,7 +146,7 @@ class SpeakersPage(DockPage):
             self.kp.setText(t("В замерах нет фазы или опорного сигнала времени", "The measurements lack phase or a timing reference")); return self.draw()
         cons = p.cons_list(); s = next((x for x in p.scenarios if x["name"] == self.base.currentText()), None) if self.base.currentIndex() > 0 else None; par = s["params"] if s else None
         lo, hi = max(m.freq[0] for m in ms + list(spk.values())), min(m.freq[-1] for m in ms + list(spk.values())); f = dsp.log_grid(max(lo, o["fc"] / 4), min(hi, o["fc"] * 4), 48); sub = O.predict(ms, par, cons, f, with_hp=par is not None); H_ = {k: dsp.interp_complex(m.freq, m.H, f) for k, m in spk.items()};
-        if abs(MM.level_gap(f, sub, H_, o)) > 35:       # не громкость, а разные единицы: файлы REW в дБ SPL, встроенные без калибровки в dBFS
+        if abs(MM.level_gap(f, sub, H_, o)) > 35:       # not loudness but different units: REW files are in dB SPL, built-in ones without calibration in dBFS
             self.kp.setText(t("Замеры сабов и колонок в разных единицах", "Subs and speakers are in different units")); self.steps.setText(t("Уровни расходятся больше чем на 35 дБ: похоже, одни замеры из REW, а другие встроенные. Снимите сабы и колонки одним способом и с одной громкостью.", "The levels differ by more than 35 dB: probably some measurements come from REW and others are built in. Measure subs and speakers the same way at the same volume.")); return self.draw()
         base = par or O.identity_params(len(p.subs)); dev = device.active(p.settings); cap = dev["delay_max"] if dev else 80.0
         slots = dev is None and all(len(q["allpass"]) + len([1 for z in q["peq"] if abs(z[1]) > 0.05]) < 10 for q in base) or dev is None and H.shared_ap(self.app) and len((O.common_of(base) or {}).get("peq", [])) + len((O.common_of(base) or {}).get("allpass", [])) < 10 or dev is not None and all(len(q["allpass"]) < dev["n_ap"] for q in base); sc = self.scene_now(); shift = {sc["near"]: sc["add_ms"]} if sc and o["spk"] and not sc["ok"] and sc["add_ms"] > 0 else {}
@@ -184,13 +184,13 @@ class SpeakersPage(DockPage):
         if s:
             d = copy.deepcopy(s)
         else:
-            pids, mp = p.opt_inputs(); b = O.Problem(mp, pids, [x["id"] for x in p.subs], p.mlp_id(), p.cons_list(), p.settings).baseline(); d = dict(mode="mains", metrics=dict(base_flat=b["flat"], flat=b["flat"], base_stsv=b["stsv"], stsv=b["stsv"], base_eff=b["eff"], eff=b["eff"], levels=[]), positions=pids, params=O.identity_params(len(p.subs)), settings={}, constraints={})
+            pids, mp = p.opt_inputs(); b = O.Problem(mp, pids, [x["id"] for x in p.subs], p.mlp_id(), p.cons_list(), p.settings, p.pos_weights()).baseline(); d = dict(mode="mains", metrics=dict(base_flat=b["flat"], flat=b["flat"], base_stsv=b["stsv"], stsv=b["stsv"], base_eff=b["eff"], eff=b["eff"], levels=[]), positions=pids, params=O.identity_params(len(p.subs)), settings={}, constraints={})
         d.update(name=n, mode_title=t("С колонками", "With speakers"), params=MM.apply(d["params"], r, H.shared_ap(self.app)), created=H.stamp(), mains={k: r[k] for k in ("base", "delay_ms", "invert", "allpass", "spk_ms")})
         if old:
             p.scenarios.remove(old)
         p.scenarios.append(d); p.selected = n; self.app.changed(t("Стык с колонками: ", "Blend with speakers: ") + n); self.app.say(t(f"Сценарий «{n}» готов. Загрузите его на «Оптимизации».", f"Scenario “{n}” is ready. Upload it on Optimization."))
 
-    # ---- замеры
+    # ---- measurements
     def measure(self, who, src="spk"):
         app = self.app; p = self.p
         if not app.need_hw():

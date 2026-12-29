@@ -1,4 +1,4 @@
-"""Страница «Экспорт»: фильтры и графики в файлы, шаблон настроек, история версий."""
+"""Export page: filters and charts to files, settings template, version history."""
 from __future__ import annotations
 
 import json
@@ -60,10 +60,10 @@ class ExportPage(DockPage):
                 W.QMessageBox.warning(self, B.APP, str(e))
 
     def shot(self, path, title, curves, x0, x1):
-        """График в файл: та же картинка, что в программе."""
+        """A chart to a file: the same picture as in the program."""
         w = W.QWidget(); w.setObjectName("page"); w.resize(1100, 520); l1 = W.QVBoxLayout(w); l1.addWidget(label(title, "h")); ch = Chart(t("дБ", "dB"), t("дБ", "dB")); l1.addWidget(ch, 1); ys = []; leg = []
         for f, y, n, col, wd, ds in curves:
-            ch.curve(f, y, n, col, wd, ds); ys.append(y); leg.append(f"<span style='color:{col}'>■</span> {n}")
+            ch.curve(f, y, n, col, wd, ds); ys.append(y); leg.append(f"{B.mark(col, ds)} {n}")
         l1.addWidget(label(" &nbsp; ".join(leg))); y = np.concatenate(ys); ch.view(x0, x1, max(y.min() - 3, y.max() - 50), y.max() + 4); w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen); w.show(); W.QApplication.processEvents()
         if path.endswith(".svg"):
             from PySide6 import QtSvg
@@ -119,7 +119,7 @@ class ExportPage(DockPage):
         except Exception as e:                  # noqa: BLE001
             W.QMessageBox.warning(self, B.APP, tr(str(e))); return
         if isinstance(hw, dict) and self.app.yes(t("Применить и настройки оборудования из шаблона?", "Apply the hardware settings from the template too?")):
-            exe = self.app.cfg.hw["exe"]; self.app.cfg.hw.update({k: v for k, v in hw.items() if k in H.HW_DEFAULT}); self.app.cfg.hw["exe"] = exe      # путь к программе из чужого файла не берём
+            exe = self.app.cfg.hw["exe"]; self.app.cfg.hw.update({k: v for k, v in hw.items() if k in H.HW_DEFAULT}); self.app.cfg.hw["exe"] = exe      # the path to a program is never taken from someone else's file
             self.app.hw_changed()
         self.app.changed()
 

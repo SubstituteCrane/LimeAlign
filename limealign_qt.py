@@ -1,4 +1,4 @@
-"""Lime Align: запуск программы.  py limealign_qt.py"""
+"""Lime Align: starts the program.  py limealign_qt.py"""
 import sys
 
 if __name__ == "__main__":

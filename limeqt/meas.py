@@ -1,4 +1,4 @@
-"""Страница «Замеры»: файлы, графики, сабы и точки, выравнивание уровней."""
+"""Measurements page: files, charts, subs and positions, level matching."""
 from __future__ import annotations
 
 import math
@@ -12,11 +12,11 @@ from subopt.i18n import tr
 from . import base as B, hw as H
 from .base import t, label, button, row, check, num, combo, Segments, Chart, DockPage, table, wrap_phase, clear_layout, frame
 
-NEAR_DROP = 10.0        # вблизи громко: свип на столько тише обычного
+NEAR_DROP = 10.0        # it is loud close up: the sweep is this much quieter than usual
 
 
 class PrepDialog(W.QDialog):
-    """Перед первой очисткой пресета: старую настройку потом можно вернуть только из файла."""
+    """Before the first clearing of a preset: later the old setup can only be restored from a file."""
 
     def __init__(self, app, ask):
         super().__init__(app); self.setWindowTitle(B.APP); self.setObjectName("page"); self.setMinimumWidth(520)
@@ -47,7 +47,7 @@ def prep_list():
 
 
 class WriteDialog(W.QDialog):
-    """После автоматического замера: какой вариант gain записать в пресет."""
+    """After the automatic measurement: which set of gains to write to the preset."""
 
     def __init__(self, panel, lv, var, can_shift, sweeps):
         super().__init__(panel.app); self.panel = panel; p = panel.p; pr = panel.app.cfg.hw["preset"]
@@ -77,7 +77,7 @@ class WriteDialog(W.QDialog):
 
 
 class LevelPanel(W.QWidget):
-    """Общий уровень сабов."""
+    """Common level of the subs."""
 
     def __init__(self, page):
         super().__init__(); self.page = page; self.app = page.app; self.meas = {"near": {}, "mlp": {}}; self.sweeps = {}; self.mode_ = "near"; self.var = None
@@ -101,7 +101,7 @@ class LevelPanel(W.QWidget):
         return self.app.job.busy() and getattr(self, "mine", False)
 
     def levels(self):
-        """Только что снятые уровни; если их нет — по замерам проекта. Не смешиваем: у них может быть разный ноль."""
+        """Levels just measured; if there are none, from the project measurements. They are not mixed: their zero may differ."""
         own = {k: v for k, v in self.meas[self.mode.value].items() if self.p.sub(k)}
         return own or G.from_project(self.p, self.mode.value)
 
@@ -153,7 +153,7 @@ class LevelPanel(W.QWidget):
     def cone(self, s, v):
         s["cone_in"] = v if v >= 3 else 0.0; self.app.touch(); QtCore.QTimer.singleShot(0, self.refresh)
 
-    # ---- замер
+    # ---- measuring
     def _rig(self):
         rig = H.make_rig(self.app, near=self.mode_ == "near"); rig.cur_pos = self.p.mlp_id()
         if self.mode_ == "near":
@@ -194,7 +194,7 @@ class LevelPanel(W.QWidget):
                     rig.solo(s["id"]); f, Hh = rig.measure(rig.cur_pos, s["id"]); out[s["id"]] = (f, Hh, rig.st, rig.last)
             finally:
                 rig.release()
-                if old:                         # пока вариант не выбран, прежнее выравнивание остаётся в силе
+                if old:                         # until an option is chosen the previous matching stays in force
                     rig.set_gains(old)
             return out
 
@@ -302,7 +302,7 @@ class MeasPage(DockPage):
         self.dock(t("Сабы и точки", "Subs and positions"), self.right, Qt.DockWidgetArea.RightDockWidgetArea)
         self.level = LevelPanel(self); self.dock(t("Общий уровень сабов", "Sub level matching"), self.level, Qt.DockWidgetArea.RightDockWidgetArea)
 
-    # ---- файлы
+    # ---- files
     def add(self):
         fs, _ = W.QFileDialog.getOpenFileNames(self, t("Замеры REW", "REW measurements"), "", "REW (*.txt *.frd *.wav)")
         if fs:
@@ -312,7 +312,7 @@ class MeasPage(DockPage):
             self.app.changed(t(f"Импорт файлов: {len(a)}", f"Import: {len(a)} files")); self.check_import(a)
 
     def check_import(self, ms):
-        """Файл прочитан, но чего-то не хватает: сказать сразу и показать, как экспортировать."""
+        """The file was read but something is missing: say so at once and show how to export."""
         ms = [m for m in ms if m.source not in ("noise", "verify")]; bad = []
         n = lambda q: ", ".join(m.filename for m in q[:6]) + ("…" if len(q) > 6 else "")
         for q, x in (([m for m in ms if not m.meta.get("has_phase", True)], t("Нет фазы, свести сабы по ним нельзя", "No phase, so the subs cannot be aligned")), ([m for m in ms if "/" in str(m.meta.get("smoothing", ""))], t("Включено сглаживание, затухание и фаза исказятся", "Smoothing is on, which distorts decay and phase")),
@@ -399,7 +399,7 @@ class MeasPage(DockPage):
             i = w.currentIndex(); w.clear(); w.addItems(items); w.setCurrentIndex(max(0, min(i, len(items) - 1)))
         self.side(); self.level.refresh(); self.on_sel()
 
-    # ---- сабы и точки
+    # ---- subs and positions
     def side(self):
         clear_layout(self.rl); p = self.p; auto = not H.own_eq(p)
         for s in p.subs:
@@ -416,12 +416,20 @@ class MeasPage(DockPage):
                 it.append(button("✕", lambda s=s: self.del_sub(s), tip=t("Убрать саб", "Remove the sub")))
             self.rl.addLayout(row(*it, spacing=6)); q = check(t("Закрытый", "Sealed"), s.get("sealed"), lambda on, s=s: (s.update(sealed=bool(on)), self.later()), t("Закрытый ящик без порта. Без галочки саб считается фазоинвертором, это безопаснее. Пассивный излучатель тоже считайте фазоинвертором.", "A closed box without a port. Without the tick the sub is treated as ported, which is safer. Treat a passive radiator as ported too."))
             r = row(q, None); r.setContentsMargins(18, 0, 0, 4); self.rl.addLayout(r)
-        self.rl.addWidget(button(t("Добавить саб", "Add a sub"), lambda: (p.add_sub(), self.later()))); self.rl.addSpacing(4); self.rl.addWidget(label(t("Точки прослушивания", "Listening positions"), "h")); self.grp = W.QButtonGroup(self.right)
+        self.rl.addWidget(button(t("Добавить саб", "Add a sub"), lambda: (p.add_sub(), self.later()))); self.rl.addSpacing(4); tip = t("Важность места для расчёта: 2 — вдвое важнее обычного, 0 — место не учитывать. Влияет на разброс между местами и гашение; ровность считается по главному месту.", "How much the seat matters to the run: 2 is twice the usual, 0 ignores the seat. It affects the seat-to-seat spread and cancellation; flatness is judged at the main seat."); many = len(p.positions) > 1; h = label(t("Важность", "Importance") if many else "", "muted"); h.setToolTip(f"<p>{tip}</p>" if many else ""); self.rl.addLayout(row(label(t("Точки прослушивания", "Listening positions"), "h"), None, h)); self.grp = W.QButtonGroup(self.right)
         for q in p.positions:
             e = W.QLineEdit(q["name"]); e.editingFinished.connect(lambda q=q, e=e: self.rename(q, e)); r = W.QRadioButton("MLP"); r.setToolTip(t("Главное место", "Main listening position")); r.setChecked(q["id"] == p.mlp_id()); self.grp.addButton(r)
             r.clicked.connect(lambda _=0, q=q: (p.set_mlp(q["id"], user=True), self.later())); n = sum(1 for m in p.measurements if m.pos == q["id"] and not m.excluded)
-            self.rl.addLayout(row(e, r, label(t(f"{n} зам.", f"{n} meas.") + (t(" · доп.", " · extra") if q.get("extra") else ""), "muted"), button("✕", lambda q=q: self.del_pos(q), tip=t("Убрать точку", "Remove the position")), spacing=6))
-        self.rl.addWidget(button(t("Добавить точку", "Add a position"), lambda: (p.add_position(), self.later()))); self.rl.addStretch(1)
+            self.rl.addLayout(row(e, r, label(t(f"{n} зам.", f"{n} meas.") + (t(" · доп.", " · extra") if q.get("extra") else ""), "muted"), *([self.weight(q, tip)] if many else []), button("✕", lambda q=q: self.del_pos(q), tip=t("Убрать точку", "Remove the position")), spacing=6))
+        self.rl.addWidget(button(t("Добавить точку", "Add a position"), lambda: (p.add_position(), self.later()))); self.rl.addWidget(button(t("Куда поставить сабы…", "Where to put the subs…"), self.app.open_places, tip=t("Замерить саб на нескольких возможных местах и сравнить все сочетания", "Measure a sub at several possible places and compare all combinations"))); self.rl.addStretch(1)
+
+    def weight(self, q, tip):
+        """Importance of a seat. The main seat cannot be ignored."""
+        x = num(max(float(q.get("weight", 1.0)), 0.1 if q.get("mlp") else 0), 0.1 if q.get("mlp") else 0, 10, 1, "", 0.5, tip, w=62); x.setAccessibleName(t("Важность", "Importance"))
+
+        def put(v):
+            q["weight"] = float(v); self.app.touch(); self.app.stale_all("meas")
+        x.valueChanged.connect(put); return x
 
     def later(self):
         QtCore.QTimer.singleShot(0, self.app.changed)

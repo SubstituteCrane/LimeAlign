@@ -1,23 +1,26 @@
-"""Проверка кода Lime Align: нет ли сетевых, системных и «опасных» вызовов.
+"""Checks the Lime Align code for network, system and "dangerous" calls.
 
-Запуск:  python check_safety.py
-Скрипт читает все .py файлы проекта и разбирает их синтаксически (модуль ast):
-ищет импорты и вызовы, через которые программа могла бы выйти в сеть, запустить
-другую программу или выполнить скачанный код. Ничего не запускает и не меняет.
+Run:  python check_safety.py
+The script reads every .py file of the project and parses it (module ast):
+it looks for imports and calls through which the program could reach the network, start
+another program or run downloaded code. It runs nothing and changes nothing.
 
-Разрешённые исключения — для работы с оборудованием, и только в своих файлах:
-* subopt/audio_io.py может загрузить sounddevice (звуковая карта), и только внутри функции,
-  то есть лишь когда вы нажали кнопку замера;
-* limeqt/guide.py может попросить систему открыть в браузере страницу проекта (адреса записаны в limeqt/base.py), только по щелчку;
-* limeqt/hw.py и limeqt/main.py могут заменить свой файл настроек и файл проекта (os.replace);
-* subopt/minidsp_cli.py может запустить одну программу — minidsp-rs, путь к которой вы
-  указали сами. Проверяется, что запуск идёт списком аргументов и с shell=False
-  (без командной строки Windows).
-Любой другой файл с такими вызовами — ошибка.
+Allowed exceptions, for work with the hardware and only in their own files:
+* subopt/audio_io.py may load sounddevice (the sound card), and only inside a function,
+  that is only when you press a measuring button;
+* limeqt/guide.py may ask the system to open the project page in the browser (addresses are in limeqt/base.py), only on a click;
+* limeqt/hw.py and limeqt/main.py may replace their own settings file and the project file (os.replace);
+* subopt/minidsp_cli.py may start one program, minidsp-rs, whose path you
+  gave yourself. The check makes sure it is started with a list of arguments and shell=False
+  (without the Windows command line).
+Any other file with such calls is an error.
 """
 import ast
+import io
 import os
+import re
 import sys
+import tokenize
 
 FORBIDDEN_MODULES = {
     "socket", "ssl", "http", "urllib", "urllib2", "urllib3", "requests", "httpx", "aiohttp", "ftplib",
@@ -28,7 +31,7 @@ FORBIDDEN_MODULES = {
 FORBIDDEN_CALLS = {"eval", "exec", "compile", "__import__", "breakpoint"}
 ALWAYS_BAD_ATTRS = {"system", "popen", "spawnl", "spawnv", "spawnve", "execv", "execve", "execl", "startfile", "fork", "kill"}
 FILE_ATTRS = {"remove", "unlink", "rmdir", "removedirs", "rmtree", "chmod", "chown", "rename", "replace"}
-ALLOWED_IMPORTS = {"numpy", "PySide6", "pyqtgraph", "limeqt", "platform", "traceback", "os", "sys", "re", "csv", "html", "json", "gzip", "copy",
+ALLOWED_IMPORTS = {"numpy", "PySide6", "pyqtgraph", "limeqt", "platform", "traceback", "os", "sys", "re", "csv", "html", "itertools", "zlib", "json", "gzip", "copy",
                    "time", "math", "wave", "struct", "queue", "threading", "dataclasses", "__future__",
                    "ast", "subopt", "glob", "tempfile", "random", "unittest", "collections", "warnings", "types", "concurrent"}
 
@@ -44,7 +47,7 @@ OPEN_URL = os.path.join("limeqt", "guide.py")
 
 
 def _lazy_imports(tree):
-    """Импорты, сделанные внутри функций."""
+    """Imports made inside functions."""
     out = set()
     for fn in ast.walk(tree):
         if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -69,7 +72,7 @@ def check_file(path, rel=""):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
             for n in names:
                 top = n.split(".")[0]
-                if node.__class__ is ast.ImportFrom and node.level:   # относительный импорт внутри пакета
+                if node.__class__ is ast.ImportFrom and node.level:   # relative import inside the package
                     top = "subopt"
                 imports.add(top)
                 if top == "sounddevice":
@@ -108,20 +111,33 @@ def check_file(path, rel=""):
                 owner = fn.value.id if isinstance(fn.value, ast.Name) else "?"
                 if fn.attr == "openUrl" and rel != OPEN_URL:
                     problems.append(f"{path}:{node.lineno}: открытие адреса {owner}.openUrl()")
-                if fn.attr in ALWAYS_BAD_ATTRS and ast.unparse(fn) != "QtCore.QLocale.system":      # это язык системы, а не запуск команды
+                if fn.attr in ALWAYS_BAD_ATTRS and ast.unparse(fn) != "QtCore.QLocale.system":      # this is the language of the system, not a command being run
                     problems.append(f"{path}:{node.lineno}: вызов {owner}.{fn.attr}()")
                 elif fn.attr == "replace" and rel in SAFE_SAVE:
-                    pass                        # свой файл сначала пишется рядом, потом подменяется: сбой не испортит прежний
+                    pass                        # the file is first written next to the old one, then swapped: a failure does not spoil the old one
                 elif fn.attr in FILE_ATTRS and owner in ("os", "shutil", "pathlib", "Path"):
                     problems.append(f"{path}:{node.lineno}: удаление/изменение файлов: {owner}.{fn.attr}()")
     return problems, imports
+
+
+def russian_comments(path):
+    """Comments and docstrings are written in English only; interface texts are not checked."""
+    out = []
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
+    marks = [(t.start[0], t.string) for t in tokenize.generate_tokens(io.StringIO(src).readline) if t.type == tokenize.COMMENT]
+    marks += [(n.lineno, ast.get_docstring(n) or "") for n in ast.walk(ast.parse(src)) if isinstance(n, (ast.FunctionDef, ast.ClassDef))] + [(1, ast.get_docstring(ast.parse(src)) or "")]
+    for line, text in marks:
+        if re.search("[\u0400-\u04ff]", text):
+            out.append(f"{path}:{line}: комментарий не на английском")
+    return out
 
 
 def main():
     root = os.path.dirname(os.path.abspath(__file__))
     files = []
     for d, sub, fs in os.walk(root):
-        # release — сценарии сборки, в саму программу не входят (кроме подсказки, где лежит PortAudio); остальное — чужое или собранное
+        # release holds build scripts that are not part of the program (except the hint where PortAudio is); the rest is foreign or built
         sub[:] = [x for x in sub if not x.startswith(".") and not (d == root and x in ("release", "build", "dist", "out", "venv"))]
         files += [os.path.join(d, f) for f in fs if f.endswith(".py")]
     all_problems, all_imports = [], set()
@@ -129,7 +145,7 @@ def main():
         if os.path.basename(f) == "check_safety.py":
             continue
         pr, im = check_file(f, os.path.relpath(f, root))
-        all_problems += pr; all_imports |= im
+        all_problems += pr + russian_comments(f); all_imports |= im
     print(f"Проверено файлов: {len(files) - 1}")
     print("Используемые модули:", ", ".join(sorted(all_imports)))
     if all_problems:

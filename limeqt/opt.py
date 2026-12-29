@@ -1,4 +1,4 @@
-"""Страница «Оптимизация»: расчёт, сценарии, загрузка в miniDSP и возврат."""
+"""Optimization page: run, scenarios, upload to the miniDSP and rollback."""
 from __future__ import annotations
 
 import math
@@ -19,12 +19,11 @@ from .base import t, label, button, row, check, num, combo, frame, Segments, Cha
 from .physics import ask
 
 TARGETS = ("flat", "house", "file", "points")
-CONS = [("max_boost", ("Подъём не больше, дБ", "Max boost, dB")), ("noboost_below", ("Без подъёмов ниже, Гц", "No boost below, Hz")), ("max_cut", ("Срез не больше, дБ", "Max cut, dB")),
-        ("n_peq", ("PEQ, шт.", "PEQ count")), ("n_ap", ("All-pass, шт.", "All-pass count")), ("gain_min", ("Gain от, дБ", "Gain from, dB")), ("gain_max", ("Gain до, дБ", "Gain to, dB")),
-        ("delay_max", ("Задержка до, мс", "Max delay, ms")), ("subsonic_hz", ("Сабсоник, Гц (0 — нет)", "Subsonic, Hz (0 = none)")),
-        ("peq_f_min", ("PEQ от, Гц (0 — авто)", "PEQ from, Hz (0 = auto)")), ("peq_f_max", ("PEQ до, Гц (0 — авто)", "PEQ to, Hz (0 = auto)")),
-        ("peq_q_min", ("PEQ: Q от", "PEQ: Q from")), ("peq_q_max", ("PEQ: Q до", "PEQ: Q to")), ("ap_f_min", ("All-pass от, Гц (0 — авто)", "All-pass from, Hz (0 = auto)")),
-        ("ap_f_max", ("All-pass до, Гц (0 — авто)", "All-pass to, Hz (0 = auto)")), ("ap_q_min", ("All-pass: Q от", "All-pass: Q from")), ("ap_q_max", ("All-pass: Q до", "All-pass: Q to"))]
+# key, name, lowest, highest, decimals, step, word for zero, what it belongs to
+CONS = [("max_boost", ("Подъём не больше, дБ", "Max boost, dB"), 0, 24, 1, 0.5, None, "level"), ("max_cut", ("Срез не больше, дБ", "Max cut, dB"), 0, 40, 1, 1, None, "use_peq"), ("noboost_below", ("Без подъёмов ниже, Гц", "No boost below, Hz"), 0, 200, 1, 1, ("нет", "off"), "level"),
+        ("subsonic_hz", ("Сабсоник, Гц", "Subsonic, Hz"), 0, 80, 1, 1, ("нет", "off"), None), ("delay_max", ("Задержка до, мс", "Max delay, ms"), 0, 80, 2, 1, None, "use_delay"), ("gain_min", ("Gain от, дБ", "Gain from, dB"), -40, 0, 1, 0.5, None, "use_gain"), ("gain_max", ("Gain до, дБ", "Gain to, dB"), -40, 12, 1, 0.5, None, "use_gain"),
+        ("n_peq", ("Фильтров PEQ", "PEQ filters"), 0, 20, 0, 1, None, "use_peq"), ("peq_f_min", ("PEQ от, Гц", "PEQ from, Hz"), 0, 400, 1, 1, ("авто", "auto"), "use_peq"), ("peq_f_max", ("PEQ до, Гц", "PEQ to, Hz"), 0, 400, 1, 1, ("авто", "auto"), "use_peq"), ("peq_q_min", ("PEQ: Q от", "PEQ: Q from"), 0.1, 50, 2, 0.1, None, "use_peq"), ("peq_q_max", ("PEQ: Q до", "PEQ: Q to"), 0.1, 50, 2, 0.5, None, "use_peq"),
+        ("n_ap", ("Фильтров all-pass", "All-pass filters"), 0, 4, 0, 1, None, "use_allpass"), ("ap_f_min", ("All-pass от, Гц", "All-pass from, Hz"), 0, 400, 1, 1, ("авто", "auto"), "use_allpass"), ("ap_f_max", ("All-pass до, Гц", "All-pass to, Hz"), 0, 400, 1, 1, ("авто", "auto"), "use_allpass"), ("ap_q_min", ("All-pass: Q от", "All-pass: Q from"), 0.1, 50, 2, 0.1, None, "use_allpass"), ("ap_q_max", ("All-pass: Q до", "All-pass: Q to"), 0.1, 50, 2, 0.5, None, "use_allpass")]
 
 
 def modes():
@@ -33,10 +32,10 @@ def modes():
 
 
 class OptPage(DockPage):
-    done = QtCore.Signal(object); prog = QtCore.Signal(int, int, float); snap = QtCore.Signal(object); fail = QtCore.Signal(str)
+    done = QtCore.Signal(object); prog = QtCore.Signal(int, int, float); snap = QtCore.Signal(object); fail = QtCore.Signal(str); stg = QtCore.Signal(str)
 
     def __init__(self, app):
-        super().__init__(app); self.th = None; self.leaving = False; self.stop_ev = threading.Event(); self.preview = None; self.base = None; self.hold = None; self.hnd = []; self.undo = []; self.dragging = False; self.lock = True        # до первого заполнения форма пуста и в проект не пишет
+        super().__init__(app); self.th = None; self.leaving = False; self.stop_ev = threading.Event(); self.preview = None; self.base = None; self.hold = None; self.hnd = []; self.undo = []; self.dragging = False; self.lock = True        # until it is filled for the first time the form is empty and does not write to the project
         c = W.QWidget(); c.setObjectName("page"); v = W.QVBoxLayout(c); v.setContentsMargins(0, 12, 12, 0); v.setSpacing(8)
         k = W.QHBoxLayout(); k.setSpacing(8); self.kpi = {}
         for key, name in (("flat", t("Ровность на MLP", "Flatness at MLP")), ("stsv", t("Разброс между местами", "Seat-to-seat spread")), ("loss", t("Самое сильное гашение", "Strongest cancellation")), ("band", t("В допуске на MLP", "Within tolerance at MLP"))):
@@ -55,15 +54,15 @@ class OptPage(DockPage):
         self.region = pg.LinearRegionItem(brush=pg.mkBrush(a1), hoverBrush=pg.mkBrush(a2), pen=pg.mkPen(B.ACC, width=1.5), hoverPen=pg.mkPen(B.ACC, width=3)); self.region.setZValue(-5); self.region.sigRegionChanged.connect(self.range_moved); self.region.sigRegionChangeFinished.connect(self.range_done); self.grips = []
         for i, ln in enumerate(self.region.lines):
             g = B.Grip(self.ch, ln, lambda x, i=i: self.move_edge(i, x), self.range_done, lambda pos: self.near_pt(pos) is not None); g.keep = True; self.grips.append(g)
-        # --- запись в miniDSP
+        # --- writing to the miniDSP
         self.dsp_box = W.QWidget(); self.dsp_lbl = label("", "muted", True); self.b_up = button(t("Загрузить в miniDSP", "Upload to miniDSP"), self.upload, "go")
         self.b_back = button(t("Вернуть", "Roll back"), self.rollback, tip=t("Убрать фильтры, задержки и инверсию. Выровненные уровни сабов останутся.", "Remove filters, delays and inversion. The matched sub levels stay."))
         r = row(self.dsp_lbl, self.b_back, self.b_up); r.setContentsMargins(0, 0, 0, 0); r.setStretch(0, 1); self.dsp_box.setLayout(r); b.addWidget(self.dsp_box)
-        v.addWidget(box, 1); self.setCentralWidget(c)
+        self.near = label("", "muted", True); self.near.hide(); b.insertWidget(b.indexOf(self.dsp_box), self.near); v.addWidget(box, 1); self.setCentralWidget(c)
         self.dock(t("Настройки", "Settings"), self.form(), Qt.DockWidgetArea.LeftDockWidgetArea, scroll=True); self.bottom()
-        QtGui.QShortcut(QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.Undo), self, self.undo_pt, context=Qt.ShortcutContext.WidgetWithChildrenShortcut); self.done.connect(self.finished); self.prog.connect(self.progress); self.snap.connect(self.live); self.fail.connect(self.failed)
+        QtGui.QShortcut(QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.Undo), self, self.undo_pt, context=Qt.ShortcutContext.WidgetWithChildrenShortcut); self.done.connect(self.finished); self.prog.connect(self.progress); self.snap.connect(self.live); self.fail.connect(self.failed); self.stg.connect(self.staged)
 
-    # ---- форма
+    # ---- form
     def form(self):
         s = W.QWidget(); g = W.QVBoxLayout(s); g.setContentsMargins(12, 10, 12, 12); g.setSpacing(8); hz, db = t(" Гц", " Hz"), t(" дБ", " dB"); self.f = {}
         self.name = W.QLineEdit(); self.name.setPlaceholderText(t("Имя сценария (необязательно)", "Scenario name (optional)")); g.addWidget(self.name)
@@ -82,6 +81,7 @@ class OptPage(DockPage):
         for i, (a, n) in enumerate((("use_delay", t("Задержка", "Delay")), ("use_polarity", t("Полярность", "Polarity")), ("use_allpass", "All-pass"), ("use_peq", "PEQ"), ("use_gain", "Gain"))):
             q = self.sw[a] = check(n, fn=lambda _=0: self.edited()); gr.addWidget(q, i // 2, i % 2)
         g.addLayout(gr); self.cbox = W.QWidget(); x = self.f["n_common"] = num(6, 0, 10, 0, w=74); r = row(label(t("Общих полос PEQ", "Shared PEQ bands"), "muted"), None, x); r.setContentsMargins(0, 0, 0, 0); self.cbox.setLayout(r); self.cbox.setToolTip("<p>" + t("Сабы сводятся своими фильтрами, а общий PEQ потом выравнивает сумму. 0 — не использовать.", "The subs are aligned with their own filters, then the shared PEQ evens out the sum. 0 = not used.") + "</p>"); g.addWidget(self.cbox)
+        self.tm = check(t("Не растягивать во времени", "Do not smear in time"), fn=lambda _=0: self.edited(), tip=t("Следить, чтобы бас на главном месте не становился длиннее, и оставлять all-pass, только когда он даёт заметную пользу. Ровность может стать чуть хуже.", "Keep the bass at the main seat from getting longer and use an all-pass only when it clearly helps. Flatness may get slightly worse.")); g.addWidget(self.tm); self.limits(g)
         self.zone = check(t("Оптимизировать зону", "Optimize the zone"), fn=lambda _=0: self.edited(), tip=t("Ровность и одинаковость считаются по всем точкам, включая дополнительные с карты зоны («Анализ»). Экспериментально.", "Flatness and evenness are scored over all positions, including the extra ones from the zone map (Analysis). Experimental.")); g.addWidget(self.zone); g.addWidget(label(t("Целевая кривая", "Target curve"), "h"))
         self.target = combo([t("Ровная", "Flat"), "House curve", t("Из файла…", "From a file…"), t("Своя, по точкам", "Own, by points")], fn=self.pick_target, tip=t("Если потом будет работать коррекция комнаты в ресивере, оставьте ровную, а подъём баса задайте там.", "If room correction on your AVR runs afterwards, keep it flat and set the bass boost there.")); g.addWidget(self.target); self.t_other = button(t("Выбрать другой файл", "Choose another file"), self.load_target); g.addWidget(self.t_other)
         self.hbox = W.QWidget(); x = self.f["house_db"] = num(8, 0, 15, 1, db); y = self.f["house_corner"] = num(60, 30, 150, 0, hz); hr = row(label(t("подъём", "boost"), "muted"), x, label(t("центр", "center"), "muted"), y); self.hbox.setLayout(hr); g.addWidget(self.hbox)
@@ -93,12 +93,30 @@ class OptPage(DockPage):
         self.lvl_on = check(t("Целевой уровень на MLP", "Target level at MLP"), fn=lambda _=0: self.edited(), tip=t("Можно задать правым щелчком по графику", "Right-click the chart to set it")); x = self.f["level_db"] = num(75, -120, 130, 1, db, 0.5); g.addLayout(row(self.lvl_on, None, x))
         x = self.f["level_boost_max"] = num(0, 0, 6, 1, db, 0.5); self.lb = W.QWidget(); lr = row(label(t("Поднимать не больше", "Raise by at most"), "muted"), None, x); lr.setContentsMargins(0, 0, 0, 0); self.lb.setLayout(lr); g.addWidget(self.lb)
         g.addWidget(label(t("Поиск", "Search"), "h")); sg = W.QGridLayout()
-        for i, (k, n, a, b_, st) in enumerate((("generations", t("Поколений", "Generations"), 50, 5000, 50), ("pop_factor", t("Популяция, × параметров", "Population, × parameters"), 4, 30, 1), ("restarts", t("Перезапусков", "Restarts"), 1, 10, 1), ("smoothing", t("Сглаживание, 1/N окт.", "Smoothing, 1/N oct."), 3, 48, 1))):
-            sg.addWidget(label(n, "muted"), i, 0); x = self.f[k] = num(a, a, b_, 0, "", st); sg.addWidget(x, i, 1)
-        g.addLayout(sg); g.addWidget(button(t("Сохранить без расчёта", "Save without running"), self.save_pending, tip=t("Сохранить настройки как сценарий: расчёт начнёт «Фидбэк EQ»", "Save the settings as a scenario; Feedback EQ will compute it"))); g.addStretch(1)
+        for i, (k, n, a, b_, st, tip) in enumerate((
+                ("generations", t("Поколений", "Generations"), 50, 5000, 50, t("Сколько раз варианты смешиваются и отбираются. После поиска идёт точная доводка, поэтому обычно хватает 100–200. Больше — дольше, а лучше почти не становится.", "How many times the candidates are mixed and selected. Fine tuning follows the search, so 100–200 is usually enough. More takes longer and hardly gets better.")),
+                ("pop_factor", t("Вариантов на параметр", "Candidates per parameter"), 4, 30, 1, t("Сколько вариантов программа сравнивает одновременно на каждое число, которое подбирает. Больше — поиск шире и дольше. Обычно хватает 8, при большом числе сабов попробуйте 12.", "How many candidates are compared at once for every number being searched. More makes the search wider and slower. 8 is usually enough; with many subs try 12.")),
+                ("restarts", t("Перезапусков", "Restarts"), 1, 10, 1, t("Сколько раз искать заново с другого начала; остаётся лучший результат. Хотите выжать больше — прибавляйте здесь, а не поколения. Время растёт во столько же раз.", "How many times to search again from a different start; the best result is kept. To squeeze out more, raise this rather than the generations. The time grows accordingly.")),
+                ("smoothing", t("Сглаживание, 1/N окт.", "Smoothing, 1/N oct."), 3, 48, 1, t("Насколько подробно видеть кривую. 12 — разумно для баса. Больше: программа гонится за узкими зубцами, которые меняются от сдвига головы. Меньше: пропускает настоящие горбы.", "How finely the curve is seen. 12 is sensible for bass. More makes the program chase narrow ripples that change when you move your head. Less hides real peaks.")))):
+            q = label(n, "muted"); q.setToolTip(f"<p>{tip}</p>"); sg.addWidget(q, i, 0); x = self.f[k] = num(a, a, b_, 0, "", st, tip); sg.addWidget(x, i, 1)
+        self.ncand = label("", "muted", True)
+        g.addLayout(sg); g.addWidget(self.ncand); g.addWidget(button(t("Сохранить без расчёта", "Save without running"), self.save_pending, tip=t("Сохранить настройки как сценарий: расчёт начнёт «Фидбэк EQ»", "Save the settings as a scenario; Feedback EQ will compute it"))); g.addStretch(1)
         for k, x in self.f.items():
             x.valueChanged.connect(lambda _v: self.edited())
         return s
+
+    def limits(self, g):
+        """Limits of one sub at a time: the panel is too narrow for a table."""
+        op = bool(self.app.cfg.flags.get("limits_open")); self.lim_b = W.QPushButton(); self.lim_b.setObjectName("fold"); self.lim_b.setCheckable(True); self.lim_b.setChecked(op); self.lim_b.toggled.connect(self.fold_limits); g.addWidget(self.lim_b)
+        self.lim = W.QWidget(); v = W.QVBoxLayout(self.lim); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(6); self.lsub = combo([], fn=self.fill_cons); self.lsub.setAccessibleName(t("Саб", "Sub")); v.addWidget(self.lsub); q = W.QGridLayout(); q.setVerticalSpacing(5); v.addLayout(q); self.cf = {}; self.cl = {}
+        for i, (k, n, a, b, dec, st, zero, _sw) in enumerate(CONS):
+            x = self.cf[k] = num(max(a, 0), a, b, dec, "", st, w=84); x.setSpecialValueText(t(*zero) if zero else ""); x.valueChanged.connect(lambda val, k=k: self.cons_edit(k, val)); self.cl[k] = label(t(*n), "muted"); q.addWidget(self.cl[k], i, 0); q.addWidget(x, i, 1)
+        self.lall = button(t("Применить ко всем сабам", "Apply to all subs"), self.cons_all, tip=t("Поставить всем сабам такие же пределы. Linkwitz transform остаётся у каждого свой.", "Give all subs the same limits. Each keeps its own Linkwitz transform.")); v.addWidget(self.lall); g.addWidget(self.lim); self.fold_limits(op)
+
+    def fold_limits(self, on):
+        self.lim.setVisible(on); self.lim_b.setText(("▾  " if on else "▸  ") + t("Пределы сабов", "Sub limits"))
+        if bool(self.app.cfg.flags.get("limits_open")) != on:
+            self.app.cfg.flags["limits_open"] = on; self.app.cfg.save()
 
     def bottom(self):
         self.sc = table([t("Сценарий", "Scenario"), t("Цель", "Goal"), t("Ровность, дБ", "Flatness, dB"), t("Разброс, дБ", "Spread, dB")]); self.sc.setSelectionMode(W.QAbstractItemView.SelectionMode.SingleSelection)
@@ -111,9 +129,7 @@ class OptPage(DockPage):
         self.fl = table([t("Саб", "Sub"), t("Фильтр", "Filter"), t("Частота", "Frequency"), "Gain", "Q"]); self.fl.horizontalHeader().setSectionResizeMode(st)
         self.fch = Chart(t("дБ", "dB"), t("дБ", "dB")); self.fst = W.QStackedWidget(); self.fst.addWidget(self.fl); self.fst.addWidget(self.fch)
         w2 = W.QWidget(); l2 = W.QVBoxLayout(w2); l2.setContentsMargins(10, 6, 10, 10); l2.addLayout(row(self.fview, None)); l2.addWidget(self.fst); d2 = self.dock(t("Фильтры", "Filters"), w2, ar)
-        self.ct = W.QTableWidget(); self.ct.verticalHeader().hide(); self.ct.setShowGrid(False); self.ct.setAlternatingRowColors(True); self.ct.itemChanged.connect(self.cons_edit)
-        w3 = W.QWidget(); l3 = W.QVBoxLayout(w3); l3.setContentsMargins(10, 6, 10, 10); l3.addWidget(self.ct); d3 = self.dock(t("Пределы сабов", "Sub limits"), w3, ar)
-        self.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea); self.splitDockWidget(d1, d2, Qt.Orientation.Horizontal); self.tabifyDockWidget(d2, d3); d2.raise_(); self.resizeDocks([d1, d2], [230, 230], Qt.Orientation.Vertical); self.d3 = d3
+        self.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea); self.splitDockWidget(d1, d2, Qt.Orientation.Horizontal); self.resizeDocks([d1, d2], [230, 230], Qt.Orientation.Vertical)
 
     def fill_form(self):
         s = self.p.settings; self.lock = True
@@ -121,18 +137,19 @@ class OptPage(DockPage):
             x.setValue(float(getattr(s, k)))
         for k, x in self.sw.items():
             x.setChecked(bool(getattr(s, k)))
-        self.mode.setCurrentIndex(max(0, self.mode.findData(s.mode))); self.target.setItemText(2, s.target_name if s.target_pts else t("Из файла…", "From a file…")); self.target.setCurrentIndex(TARGETS.index(s.target) if s.target in TARGETS else 0); self.lvl_on.setChecked(bool(s.use_level)); self.tol_on.setChecked(bool(s.tol_show)); self.tol_h.setChecked(bool(s.tol_hold)); self.zone.setChecked(bool(s.use_zone)); self.fill_pts(); self.lock = False; self.vis()
+        self.mode.setCurrentIndex(max(0, self.mode.findData(s.mode))); self.target.setItemText(2, s.target_name if s.target_pts else t("Из файла…", "From a file…")); self.target.setCurrentIndex(TARGETS.index(s.target) if s.target in TARGETS else 0); self.lvl_on.setChecked(bool(s.use_level)); self.tol_on.setChecked(bool(s.tol_show)); self.tol_h.setChecked(bool(s.tol_hold)); self.zone.setChecked(bool(s.use_zone)); self.tm.setChecked(bool(s.use_time)); self.fill_pts(); self.lock = False; self.vis()
 
     def vis(self):
         s = self.p.settings; self.wbox.setVisible(s.mode in ("custom", "complex")); self.hbox.setVisible(s.target == "house"); self.t_other.setVisible(s.target == "file"); self.pbox.setVisible(s.target == "points"); self.b_own.setVisible(s.target in ("house", "file")); self.cbox.setVisible(bool(s.common)); self.zone.setVisible(any(q.get("extra") for q in self.p.positions) or s.use_zone); self.lb.setVisible(s.use_level); self.f["level_db"].setEnabled(s.use_level)
         for k in ("use_peq", "use_gain"):
             self.sw[k].setEnabled(s.mode != "phase")
+        self.vis_cons(); self.count_text()
 
     def edited(self):
-        """Любая правка сразу попадает в проект."""
+        """Every edit goes to the project at once."""
         if self.lock:
             return
-        s = self.p.settings; s.mode = self.mode.currentData(); s.target = TARGETS[self.target.currentIndex()]; s.use_level = self.lvl_on.isChecked(); s.tol_show, s.tol_hold, s.use_zone = self.tol_on.isChecked(), self.tol_h.isChecked(), self.zone.isChecked()
+        s = self.p.settings; s.mode = self.mode.currentData(); s.target = TARGETS[self.target.currentIndex()]; s.use_level = self.lvl_on.isChecked(); s.tol_show, s.tol_hold, s.use_zone = self.tol_on.isChecked(), self.tol_h.isChecked(), self.zone.isChecked(); s.use_time = self.tm.isChecked()
         for k, x in self.f.items():
             setattr(s, k, int(x.value()) if k in ("generations", "pop_factor", "restarts", "smoothing", "n_common") else x.value())
         for k, x in self.sw.items():
@@ -149,7 +166,7 @@ class OptPage(DockPage):
         self.edited()
 
     def load_target(self):
-        """Готовая кривая: Dirac (.targetcurve, .txt), REW, .frd, .csv."""
+        """A ready curve: Dirac (.targetcurve, .txt), REW, .frd, .csv."""
         from subopt import target
         s = self.p.settings; fn, _ = W.QFileDialog.getOpenFileName(self, t("Целевая кривая", "Target curve"), "", "(*.targetcurve *.txt *.frd *.csv);;(*)")
         if fn:
@@ -159,9 +176,9 @@ class OptPage(DockPage):
                 W.QMessageBox.warning(self, B.APP, tr(str(e)))
         self.fill_form(); self.draw()
 
-    # ---- своя кривая по точкам
+    # ---- own curve by points
     def make_own(self):
-        """Точки берутся с кривой, которая выбрана сейчас."""
+        """The points are taken from the curve chosen now."""
         from subopt import target
         s = self.p.settings
         if s.target_own and s.target != "flat" and not self.app.yes(t("Прежние точки заменятся этой кривой. Продолжить?", "The previous points will be replaced by this curve. Continue?")):
@@ -176,7 +193,7 @@ class OptPage(DockPage):
         self.pt.blockSignals(False)
 
     def set_pts(self, q, keep=True):
-        """Новый набор точек; прежний — в отмену. Высота линии на экране при этом не прыгает."""
+        """A new set of points; the previous one goes to undo. The height of the line on the screen does not jump."""
         s = self.p.settings
         if keep:
             self.undo = (self.undo + [[list(x) for x in s.target_own or []]])[-50:]
@@ -186,7 +203,7 @@ class OptPage(DockPage):
         q = self.p.settings.target_own or []
         if self.p.settings.target != "points" or len(q) >= 24:
             return
-        if f is None:                           # в середину самого широкого промежутка
+        if f is None:                           # into the middle of the widest gap
             k = max(range(len(q) - 1), key=lambda i: q[i + 1][0] / q[i][0]); f = math.sqrt(q[k][0] * q[k + 1][0])
         if all(abs(f / x[0] - 1) > 0.03 for x in q):
             self.set_pts(q + [[f, float(O.target_curve(np.array([f]), self.p.settings)[0])]])
@@ -224,7 +241,7 @@ class OptPage(DockPage):
                 W.QMessageBox.warning(self, B.APP, str(e))
 
     def drag_pt(self, i, it):
-        """Точку тянут: линия и полоса меняются на ходу, сам график не перерисовывается."""
+        """A point is being dragged: the line and the band change on the fly, the chart itself is not redrawn."""
         if self.lock:
             return
         q = self.p.settings.target_own
@@ -243,13 +260,13 @@ class OptPage(DockPage):
             a, b = self.tb_.ends; x = np.log10(self.tf_[k]); a.setData(x, (T - s.tol_db)[k]); b.setData(x, (T + s.tol_db)[k])
 
     def draw_target(self, f, y):
-        """Целевая линия, полоса допуска и, если кривая своя, её точки."""
+        """Target line, tolerance band and, for an own curve, its points."""
         s = self.p.settings; ch = self.ch; T = O.target_curve(f, s); k = (f >= self.lo.value() - 1e-6) & (f <= self.hi.value() + 1e-6); k = k if k.sum() > 2 else np.ones(len(f), bool); self.hnd = []
         self.lv = s.level_db if s.use_level else self.hold if self.hold is not None and s.target == "points" else float(np.mean((y - T)[k]))
         if not (s.use_level or s.target != "flat" or s.tol_show):
             return
         first = s.target_pts[0][0] if s.target == "file" and s.target_pts else 0.0; self.tf_, self.tk_ = f, k
-        if first > f[0] * 1.02:                 # в файле кривой здесь нет: линия продолжена и поэтому бледная
+        if first > f[0] * 1.02:                 # the curve in the file does not reach here: the line is extended and therefore pale
             g = f <= first; ch.curve(f[g], (T + self.lv)[g], t("Цель, продолжена", "Target, extended"), B.WARN, 1.4, True, 0.35); g = f >= first; self.tl_ = ch.curve(f[g], (T + self.lv)[g], t("Цель", "Target"), B.WARN, 1.4, True)
         else:
             self.tl_ = ch.curve(f, T + self.lv, t("Цель", "Target"), B.WARN, 1.4 if s.target != "points" else 2.0, s.target != "points", z=6 if s.target == "points" else 0)
@@ -259,7 +276,7 @@ class OptPage(DockPage):
                 it = pg.TargetItem(pos=(math.log10(a), self.lv + d), size=11, symbol="o", pen=pg.mkPen(B.WARN, width=2), hoverPen=pg.mkPen(B.FG, width=2), brush=pg.mkBrush(B.PANEL), hoverBrush=pg.mkBrush(B.WARN), movable=not self.busy()); it.setZValue(30); it.sigPositionChanged.connect(lambda x, i=i: self.drag_pt(i, x)); it.sigPositionChangeFinished.connect(lambda _x: self.drop_pt()); ch.addItem(it, ignoreBounds=True); self.hnd.append(it)
 
     def near_pt(self, pos):
-        """Номер точки под курсором."""
+        """Number of the point under the cursor."""
         vb = self.ch.getPlotItem().vb
         for i, it in enumerate(self.hnd):
             q = vb.mapViewToScene(it.pos())
@@ -274,11 +291,11 @@ class OptPage(DockPage):
         self.p.settings.f_lo, self.p.settings.f_hi = self.lo.value(), self.hi.value(); self.app.touch()
 
     def move_edge(self, i, x):
-        """Границу тянут за ручку: в пределах полей ввода и не ближе 20 % к другой границе."""
+        """The edge is dragged by its handle: within the limits of the fields and no closer than 20 % to the other edge."""
         lo, hi = self.lo.value(), self.hi.value(); f = 10 ** x; f = min(max(f, self.lo.minimum()), self.lo.maximum(), hi / 1.2) if i == 0 else max(min(f, self.hi.maximum()), self.hi.minimum(), lo * 1.2); self.region.lines[i].setPos(math.log10(max(1.0, f)))
 
     def range_done(self):
-        """Границу отпустили: линия цели, допуск и цифры считаются по новому диапазону."""
+        """The edge was released: target line, tolerance and figures are computed for the new range."""
         if not self.lock and not self.busy():
             QtCore.QTimer.singleShot(0, lambda: None if self.busy() else (self.mark_aim(), self.draw()))
 
@@ -286,7 +303,7 @@ class OptPage(DockPage):
         self.app.cfg.flags["phase_view"] = k; self.app.cfg.save(); self.draw()
 
     def draw_phase(self, i, n, f, name, parts, h0, h1, prm, cons):
-        """Фаза одной точки: сумма, каждый саб или разница между сабами. Пунктир — до фильтров."""
+        """Phase at one position: the sum, each sub or the difference between subs. Dashed: before the filters."""
         ph = self.ph; k = self.phk.value; one = n == 1; sub = self.p.subs; tag = "" if one else f" · {name}"; before = t("До", "Before"); pair = [("", h0, h1)] if k == "sum" else []
 
         def line(nm, h, col, w=1.6, dash=False, alpha=1.0, ok=None):
@@ -300,7 +317,7 @@ class OptPage(DockPage):
             return line(t("Фаза", "Phase") + tag, h1, B.MAIN if one else B.CURVES[i % 8])
         raw = [dsp.interp_complex(m.freq, m.H, f) for m in parts]; now = [h * O.sub_filter(prm[j], cons[j], f) for j, h in enumerate(raw)] if prm is not None else raw
         if k == "sub":
-            if i:                                  # по местам и сабам сразу вышла бы каша: главное место
+            if i:                                  # seats and subs at once would be a mess: the main seat only
                 return
             for j, s in enumerate(sub):
                 if prm is not None:
@@ -317,7 +334,7 @@ class OptPage(DockPage):
             q = 20 * np.log10((np.abs(now[j]) + 1e-12) / (np.abs(now[r]) + 1e-12)); line(nm, now[j] * np.conj(now[r]), col, 2.0, ok=np.abs(q) < 10)
 
     def phase_frame(self):
-        """Подготовить нижний график под выбранный вид."""
+        """Prepare the lower chart for the chosen view."""
         k = self.phk.value; two = len(self.p.subs) > 1; d = k == "diff" and two; self.pref.setVisible(d and len(self.p.subs) > 2); names = [s["name"] for s in self.p.subs]
         if [self.pref.itemText(i) for i in range(self.pref.count())] != names:
             c = max(0, self.pref.currentIndex()); self.pref.clear(); self.pref.addItems(names); self.pref.setCurrentIndex(min(c, len(names) - 1))
@@ -331,7 +348,7 @@ class OptPage(DockPage):
         self.region.blockSignals(True); self.region.setRegion((math.log10(self.lo.value()), math.log10(self.hi.value()))); self.region.blockSignals(False)
 
     def clicked(self, e):
-        """Правый щелчок — целевой уровень. У своей кривой: по линии — новая точка, правый по точке — удалить."""
+        """Right click: target level. With an own curve: a click on the line adds a point, a right click on a point deletes it."""
         vb = self.ch.getPlotItem().vb
         if self.p.settings.target == "points" and self.hnd and not self.busy() and not e.double() and vb.sceneBoundingRect().contains(e.scenePos()):
             i = self.near_pt(e.scenePos()); q = vb.mapSceneToView(e.scenePos()); f = 10 ** q.x()
@@ -344,35 +361,56 @@ class OptPage(DockPage):
             y = vb.mapSceneToView(e.scenePos()).y(); self.lock = True; self.f["level_db"].setValue(round(y, 1)); self.lvl_on.setChecked(True); self.lock = False; self.edited()
             self.msg.setText(t(f"Целевой уровень {y:.1f} дБ. Запустите расчёт.", f"Target level {y:.1f} dB. Run the optimization."))
 
+    def lim_sub(self):
+        i = self.lsub.currentIndex(); return self.p.subs[i] if 0 <= i < len(self.p.subs) else None
+
     def fill_cons(self):
-        p = self.p; self.ct.blockSignals(True); self.ct.setColumnCount(1 + len(p.subs)); self.ct.setRowCount(len(CONS)); self.ct.setHorizontalHeaderLabels([t("Предел", "Limit")] + [s["name"] for s in p.subs])
-        for r, (k, n) in enumerate(CONS):
-            it = W.QTableWidgetItem(t(*n)); it.setFlags(Qt.ItemFlag.ItemIsEnabled); self.ct.setItem(r, 0, it)
-            for c, s in enumerate(p.subs, 1):
-                self.ct.setItem(r, c, W.QTableWidgetItem(f"{getattr(p.constraints[s['id']], k):g}"))
-        h = self.ct.horizontalHeader(); h.setSectionResizeMode(0, W.QHeaderView.ResizeMode.ResizeToContents)
-        for c in range(1, 1 + len(p.subs)):
-            h.setSectionResizeMode(c, W.QHeaderView.ResizeMode.Stretch)
-        self.ct.blockSignals(False)
+        n = [x["name"] for x in self.p.subs]
+        if [self.lsub.itemText(i) for i in range(self.lsub.count())] != n:
+            i = max(0, self.lsub.currentIndex()); self.lsub.clear(); self.lsub.addItems(n); self.lsub.setCurrentIndex(min(i, len(n) - 1))
+        q = self.lim_sub(); old, self.lock = self.lock, True
+        if q:
+            c = self.p.constraints[q["id"]]
+            for k, x in self.cf.items():
+                x.setValue(float(getattr(c, k)))
+        self.lock = old; self.lsub.setVisible(len(n) > 1); self.lall.setVisible(len(n) > 1); self.vis_cons()
 
-    def cons_edit(self, it):
-        k = CONS[it.row()][0]; c = self.p.constraints[self.p.subs[it.column() - 1]["id"]]; old = getattr(c, k)
+    def vis_cons(self):
+        """A limit is dimmed when the setting it belongs to is off."""
+        s = self.p.settings; on = lambda sw: s.use_peq or s.use_gain if sw == "level" else sw is None or bool(getattr(s, sw))
+        for k, *_n, sw in CONS:
+            self.cf[k].setEnabled(on(sw)); self.cl[k].setEnabled(on(sw))
+
+    def cons_edit(self, k, v):
+        q = self.lim_sub()
+        if self.lock or not q:
+            return
+        c = self.p.constraints[q["id"]]
+        if k in ("gain_min", "gain_max") and not (v <= c.gain_max if k == "gain_min" else v >= c.gain_min) or k.endswith("q_min") and v > getattr(c, k[:-3] + "max") or k.endswith("q_max") and v < getattr(c, k[:-3] + "min"):
+            self.app.say(t("«От» не может быть больше «до», оставлено прежнее.", "“From” cannot be above “to”; the previous value is kept.")); return QtCore.QTimer.singleShot(0, self.fill_cons)
+        setattr(c, k, int(v) if k in ("n_peq", "n_ap") else round(float(v), 3)); self.app.touch(); self.count_text(); self.draw()
+
+    def cons_all(self):
+        q = self.lim_sub()
+        if q:
+            c = self.p.constraints[q["id"]]
+            for x in self.p.subs:
+                [setattr(self.p.constraints[x["id"]], k, getattr(c, k)) for k in self.cf]
+            self.app.touch(); self.count_text(); self.draw(); self.app.say(t(f"Пределы «{q['name']}» теперь у всех сабов.", f"All subs now have the limits of “{q['name']}”."))
+
+    def count_text(self):
+        """How many candidates the search will really hold."""
+        s = self.p.settings
         try:
-            v = float(it.text().replace(",", ".").replace("−", "-"))
-            if not math.isfinite(v) or abs(v) > 1000 or (v < 0 and k not in ("gain_min", "gain_max")):
-                raise ValueError
-            if k == "gain_min" and v > c.gain_max or k == "gain_max" and v < c.gain_min or k.endswith("q_min") and not 0 < v <= getattr(c, k[:-3] + "max") or k.endswith("q_max") and v < getattr(c, k[:-3] + "min"):
-                raise ValueError
-            if k in ("n_peq", "n_ap"):
-                v = int(v)
-                if v > 20:
-                    raise ValueError
-            setattr(c, k, v); self.app.touch(); self.draw()
-        except ValueError:
-            self.app.say(t("Такое значение не подходит, оставлено прежнее.", "That value does not fit; the previous one is kept.")); v = old
-        self.ct.blockSignals(True); it.setText(f"{v:g}"); self.ct.blockSignals(False)
+            n = O.free_params(self.p.cons_list(), s)
+        except (KeyError, ValueError):
+            return self.ncand.setText("")
+        k = O.candidates(s.pop_factor, n); x = t(f"Параметров: {n}, вариантов в поколении: {k}.", f"Parameters: {n}, candidates in a generation: {k}.")
+        if s.pop_factor * n > k:
+            x += t(" Это потолок: увеличивать «Вариантов на параметр» бесполезно.", " That is the ceiling: raising “Candidates per parameter” does nothing.")
+        self.ncand.setText(x)
 
-    # ---- расчёт
+    # ---- run
     def busy(self):
         return self.th is not None
 
@@ -399,14 +437,14 @@ class OptPage(DockPage):
             s.common = H.shared(self.app); pids, mp = self.p.opt_inputs()
             if not pids:
                 raise ValueError(t("нет точки, где замерены все сабы. Проверьте разметку на странице «Замеры».", "no position has all subs measured. Check the labels on the Measurements page."))
-            prob = O.Problem(mp, pids, [x["id"] for x in self.p.subs], self.p.mlp_id(), self.p.cons_list(), s)
+            prob = O.Problem(mp, pids, [x["id"] for x in self.p.subs], self.p.mlp_id(), self.p.cons_list(), s, self.p.pos_weights())
         except Exception as e:                       # noqa: BLE001
             W.QMessageBox.warning(self, B.APP, t("Нельзя запустить: ", "Cannot run: ") + tr(str(e))); return
         self.hold = None; self.stop_ev.clear(); self.t0 = time.time(); self.base = prob.baseline(); self.cur = dict(name=self.new_name(), mode=s.mode, mode_title=self.mode.currentText(), settings=asdict(s), constraints={k: asdict(v) for k, v in self.p.constraints.items()})
 
         def work():
             try:
-                self.done.emit(O.run(prob, progress=lambda g, n, v: self.prog.emit(g, n, v), stop=self.stop_ev.is_set, snapshot=lambda *a: self.snap.emit(a), every=5))
+                self.done.emit(O.run(prob, progress=lambda g, n, v: self.prog.emit(g, n, v), stop=self.stop_ev.is_set, snapshot=lambda *a: self.snap.emit(a), every=5, stage=self.stg.emit))
             except Exception as e:                   # noqa: BLE001
                 self.fail.emit(str(e))
         self.th = threading.Thread(target=work, daemon=True); self.th.start(); self.go.setText(t("Остановить", "Stop")); self.app.spin()
@@ -415,6 +453,10 @@ class OptPage(DockPage):
         if self.busy():
             self.bar.setRange(0, n); self.bar.setValue(g); left = (time.time() - self.t0) / max(g, 1) * (n - g)
             self.msg.setText(t(f"Поколение {g} из {n}. Осталось около {left:.0f} с.", f"Generation {g} of {n}. About {left:.0f} s left."))
+
+    def staged(self, _k):
+        if self.busy():
+            self.msg.setText(t("Точная доводка…", "Fine tuning…"))
 
     def live(self, a):
         if self.busy():
@@ -429,7 +471,7 @@ class OptPage(DockPage):
         self.idle(); W.QMessageBox.warning(self, B.APP, tr(e))
 
     def finished(self, r):
-        if self.leaving:                        # программу закрывают: вопросы уже ни к чему
+        if self.leaving:                        # the program is being closed: questions are pointless now
             return
         self.idle(); m = r["metrics"]; d = t("дБ", "dB")
         if r.get("stopped") and not self.app.yes(t(f"Расчёт остановлен. Оставить найденные фильтры? Ровность {m['base_flat']:.1f} → {m['flat']:.1f} дБ.", f"The run was stopped. Keep the filters found so far? Flatness {m['base_flat']:.1f} → {m['flat']:.1f} dB.")):
@@ -448,7 +490,7 @@ class OptPage(DockPage):
                                      settings=asdict(self.p.settings), constraints={k: asdict(v) for k, v in self.p.constraints.items()}, created=H.stamp()))
         self.p.selected = n; self.name.clear(); self.app.changed(t("Сценарий без расчёта: ", "Scenario not computed: ") + n)
 
-    # ---- сценарии
+    # ---- scenarios
     def scn(self):
         return next((x for x in self.p.scenarios if x["name"] == self.p.selected and not x.get("pending") and len(x["params"]) == len(self.p.subs)), None)
 
@@ -463,7 +505,7 @@ class OptPage(DockPage):
         return True
 
     def rename(self):
-        """Имя правится прямо в строке списка."""
+        """The name is edited right in the list."""
         r = next((i for i, x in enumerate(self.p.scenarios) if x["name"] == self.p.selected), None)
         if r is not None and self.may_edit():
             it = self.sc.item(r, 0); self.sc.setFocus(); self.sc.setCurrentItem(it); self.sc.editItem(it)
@@ -494,18 +536,18 @@ class OptPage(DockPage):
             self.p.snapshot(t("Перед удалением сценария", "Before deleting a scenario")); self.p.scenarios.remove(s); k = self.p.scenarios; self.p.selected = k[min(r, len(k) - 1)]["name"] if k else None; self.app.changed(); self.sc.setFocus()
 
     def off_band(self):
-        """Где кривая осталась вне допуска: словами, для подсказки."""
+        """Where the curve is still outside the tolerance, in words, for the hint."""
         return ", ".join((f"{a:.0f}–{b:.0f}" if b > a * 1.03 else f"{a:.0f}") + " " + t("Гц", "Hz") + f" {d:+.0f} " + t("дБ", "dB") for a, b, d in self.out[:4]) + ("…" if len(self.out) > 4 else "")
 
     def aim_changed(self, x):
-        """Сценарий посчитан по другой целевой кривой."""
+        """The scenario was computed for a different target curve."""
         f = O.OptSettings.__dataclass_fields__; st = x.get("settings") or {}
         if not st or x.get("pending") or x.get("mains"):
             return False
         g = dsp.log_grid(self.p.settings.f_lo, self.p.settings.f_hi, 6); d = O.target_curve(g, O.OptSettings(**{a: b for a, b in st.items() if a in f})) - O.target_curve(g, self.p.settings); return bool(np.abs(d - d.mean()).max() > 0.4)
 
     def mark_aim(self):
-        """Обновить пометки «другая цель», не трогая остальное."""
+        """Update the "other target" marks without touching the rest."""
         for r, x in enumerate(self.p.scenarios):
             it = self.sc.item(r, 1)
             if it:
@@ -603,7 +645,7 @@ class OptPage(DockPage):
     def wrote_bad(self):
         self.app.cfg.state.pop(self.app.cfg.key(), None); self.app.cfg.save(); self.app.say(t("Запись прервалась: там может быть часть фильтров. Повторите загрузку или нажмите «Вернуть».", "Writing was interrupted: only part of the filters may be there. Upload again or press Roll back.")); self.dsp_state()
 
-    # ---- вид
+    # ---- view
     def filters(self, prm):
         rows = []; hz, d = t("Гц", "Hz"), t("дБ", "dB"); cons = self.p.cons_list(); f = dsp.log_grid(10, 250, 48); self.fch.reset(); com = O.common_of(prm or [])
         eq = lambda n, q: [(n, "All-pass", f"{a:.1f} {hz}", "", f"{b:.2f}") for a, b in q["allpass"]] + [(n, "PEQ", f"{a:.1f} {hz}", f"{b:+.1f} {d}", f"{e:.2f}") for a, b, e in sorted(q["peq"]) if abs(b) > 0.05]
@@ -622,6 +664,12 @@ class OptPage(DockPage):
             rows += eq(n, q)
             self.fch.curve(f, 20 * np.log10(np.abs(O.sub_filter(dict(q, delay_ms=0.0), c, f)) + 1e-6), n, B.CURVES[i % 8], 2.2)
         fill(self.fl, rows); self.fch.view(10, 250, -20, 12 if any(c.lt for c in cons) else 6)
+
+    def near_text(self, m):
+        """Does the result survive a small move of the microphone or of the head."""
+        q = m.get("near"); self.near.setVisible(bool(q))
+        if q:
+            bad = q[0] - m["flat"] > 0.6 or q[1] - m["flat"] > 1.0; self.near.setText(t(f"Если микрофон сдвинется на 5–10 см: ровность {m['flat']:.1f} → {q[0]:.1f} дБ, в худшем случае {q[1]:.1f}.", f"If the microphone moves by 5–10 cm: flatness {m['flat']:.1f} → {q[0]:.1f} dB, {q[1]:.1f} at worst.") + (t(" Результат держится на мелочах, лучше ограничить фильтры.", " The result hangs on small details; better limit the filters.") if bad else "")); self.near.setStyleSheet(f"color: {B.WARN};" if bad else "")
 
     def draw(self):
         ch = self.ch; ch.reset(); self.ph.reset(); self.pbx.setVisible(self.vph.isChecked()); self.phase_frame(); [g.allow(not self.busy()) for g in self.grips]; self.region.setMovable(not self.busy()); p = self.p; pids, mp = p.opt_inputs(); mlp = p.mlp_id(); cons = p.cons_list(); s = self.scn(); prm = self.preview[0] if self.preview else (s["params"] if s else None)
@@ -650,6 +698,7 @@ class OptPage(DockPage):
         self.kpi["band"].setText(f"{100 * p0:.0f} <span style='color:{B.MUTED}'>→</span> <span style='color:{B.GOOD if p1 >= p0 - 0.005 else B.BAD}'>{100 * p1:.0f}</span> %" if prm is not None else f"{100 * p0:.0f} %"); self.kpi["band"].setToolTip((t("Вне допуска: ", "Outside the tolerance: ") + self.off_band()) if self.out else t("Вся кривая в допуске.", "The whole curve is within the tolerance."))
         ch.addItem(self.region); self.put_region(); f_hi = min(200, f0_[-1]) if self.hi.value() <= 180 else f0_[-1]; ch.view(max(10, 0.8 * self.lo.value()), f_hi, max(np.percentile(a, 2) - 6, a.max() - 45), a.max() + 4)
         self.ph.home = (*ch.home[:2], -200, 200); self.ph.setYRange(-200, 200, padding=0); d = t(" дБ", " dB"); m = s["metrics"] if s and not self.preview else {}
+        self.near_text(m)
         arrow = lambda x, y: f"{x:.1f} <span style='color:{B.MUTED}'>→</span> <span style='color:{B.GOOD if y <= x + 0.05 else B.BAD}'>{y:.1f}</span>{d}"
         single = len(pids) == 1
         if self.preview or m:
@@ -659,8 +708,8 @@ class OptPage(DockPage):
             self.kpi["loss"].setText(arrow(l0, l1))
         else:
             try:
-                b = O.Problem(mp, pids, [x["id"] for x in p.subs], mlp, cons, p.settings).baseline(); self.kpi["flat"].setText(f"{b['flat']:.1f}{d}"); self.kpi["stsv"].setText(f"{b['stsv']:.1f}{d}")
-            except Exception:                        # noqa: BLE001 — показатели не должны мешать графику
+                b = O.Problem(mp, pids, [x["id"] for x in p.subs], mlp, cons, p.settings, p.pos_weights()).baseline(); self.kpi["flat"].setText(f"{b['flat']:.1f}{d}"); self.kpi["stsv"].setText(f"{b['stsv']:.1f}{d}")
+            except Exception:                        # noqa: BLE001 — the figures must not get in the way of the chart
                 self.kpi["flat"].setText("—"); self.kpi["stsv"].setText("—")
             self.kpi["loss"].setText(f"{l0:.1f}{d}")
         if single:
