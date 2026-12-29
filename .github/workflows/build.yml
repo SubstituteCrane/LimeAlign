@@ -1,0 +1,142 @@
+# Builds Lime Align for Windows and Ubuntu and prepares the release.
+#   Actions -> Build -> Run workflow: builds, tests, and puts the files into a draft release
+#   pushing a tag like v1.0-beta11 does the same
+# The files are also kept in the run itself, under Artifacts.
+name: Build
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Also prepare a draft release"
+        type: boolean
+        default: true
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+
+jobs:
+  # publishing the draft creates the tag: its files are ready, there is nothing to build again
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.look.outputs.build }}
+    steps:
+      - id: look
+        run: |
+          n=0
+          if [ "$GITHUB_REF_TYPE" = tag ]; then n=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets | length' 2>/dev/null || echo 0); fi
+          if [ "$n" -ge 4 ]; then echo "build=false" >> "$GITHUB_OUTPUT"; echo "The release already has its files."; else echo "build=true" >> "$GITHUB_OUTPUT"; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        # the oldest Ubuntu available: the result then runs on it and on newer ones
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: The tag must match the version in limeqt/base.py
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          v="v$(python release/version.py)"
+          [ "$v" = "$GITHUB_REF_NAME" ] || { echo "::error::tag is $GITHUB_REF_NAME, the program is $v"; exit 1; }
+
+      - name: System libraries (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libportaudio2 libasound2-dev libgl1 libegl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 xvfb
+
+      - name: Libraries
+        run: python -m pip install -r requirements.txt pyinstaller
+
+      - name: Safety check
+        run: python check_safety.py
+        env:
+          PYTHONUTF8: "1"
+
+      - name: Build
+        run: pyinstaller --noconfirm release/limealign.spec
+
+      - name: Test the built program (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\LimeAlign\LimeAlign.exe -ArgumentList '--selftest', 'selftest.txt' -PassThru
+          $null = $p.Handle   # without this ExitCode may stay empty
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); Get-Content selftest.txt -ErrorAction SilentlyContinue; throw 'the program hung' }
+          Get-Content selftest.txt -Encoding utf8
+          if ($p.ExitCode -ne 0) { throw "self-test failed: $($p.ExitCode)" }
+
+      - name: Test the built program (Ubuntu)
+        if: runner.os == 'Linux'
+        run: timeout 300 xvfb-run -a dist/LimeAlign/LimeAlign --selftest
+
+      - name: Installer and portable zip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $v = python release/version.py
+          New-Item -ItemType Directory -Force out | Out-Null
+          Compress-Archive -Path dist\LimeAlign -DestinationPath "out\LimeAlign-$v-Windows-Portable.zip"
+          $find = { Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe", "$env:ProgramFiles\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1 }
+          $iscc = & $find
+          if (-not $iscc) { choco install innosetup -y --no-progress; $iscc = & $find }
+          if (-not $iscc) { throw 'Inno Setup was not found' }
+          & $iscc.FullName "/DVersion=$v" release\windows.iss
+          if ($LASTEXITCODE -ne 0) { throw 'the installer was not built' }
+
+      - name: Packages (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sh release/linux.sh
+          sudo apt-get install -y ./out/*.deb
+          timeout 300 xvfb-run -a limealign --selftest
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LimeAlign-${{ runner.os }}
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag' || inputs.release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+      - name: Draft release (check it and press Publish)
+        run: |
+          tag="v$(python3 release/version.py)"
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          if state=$(gh release view "$tag" --json isDraft,assets --jq '"\(.isDraft) \(.assets | length)"' 2>/dev/null); then
+            case "$state" in
+              "false "[1-9]*) echo "::error::$tag is already published with files. Change VERSION in limeqt/base.py first."; exit 1 ;;
+            esac
+            gh release upload "$tag" out/* --clobber
+          else
+            gh release create "$tag" out/* --draft --prerelease --target "$GITHUB_SHA" --title "Lime Align ${tag#v}" --notes-file release/NOTES.md
+          fi
+          echo "Draft release **$tag** is ready: https://github.com/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
