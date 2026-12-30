@@ -13,6 +13,7 @@ from PySide6 import QtCore, QtGui, QtWidgets as W
 from PySide6.QtCore import Qt
 
 from subopt import device, dsp, optimizer as O
+from subopt.pool import cores
 from subopt.i18n import tr
 from . import base as B, hw as H
 from .base import t, label, button, row, check, num, combo, frame, Segments, Chart, DockPage, table, fill
@@ -96,7 +97,7 @@ class OptPage(DockPage):
         for i, (k, n, a, b_, st, tip) in enumerate((
                 ("generations", t("Поколений", "Generations"), 50, 5000, 50, t("Сколько раз варианты смешиваются и отбираются. После поиска идёт точная доводка, поэтому обычно хватает 100–200. Больше — дольше, а лучше почти не становится.", "How many times the candidates are mixed and selected. Fine tuning follows the search, so 100–200 is usually enough. More takes longer and hardly gets better.")),
                 ("pop_factor", t("Вариантов на параметр", "Candidates per parameter"), 4, 30, 1, t("Сколько вариантов программа сравнивает одновременно на каждое число, которое подбирает. Больше — поиск шире и дольше. Обычно хватает 8, при большом числе сабов попробуйте 12.", "How many candidates are compared at once for every number being searched. More makes the search wider and slower. 8 is usually enough; with many subs try 12.")),
-                ("restarts", t("Перезапусков", "Restarts"), 1, 10, 1, t("Сколько раз искать заново с другого начала; остаётся лучший результат. Хотите выжать больше — прибавляйте здесь, а не поколения. Время растёт во столько же раз.", "How many times to search again from a different start; the best result is kept. To squeeze out more, raise this rather than the generations. The time grows accordingly.")),
+                ("restarts", t("Перезапусков", "Restarts"), 1, 64, 1, t(f"Сколько раз искать заново с другого начала; остаётся лучший результат. Хотите выжать больше — прибавляйте здесь, а не поколения. Перезапуски считаются одновременно на разных ядрах. У этого компьютера ядер: {cores()}.", f"How many times to search again from a different start; the best result is kept. To squeeze out more, raise this rather than the generations. The restarts run side by side on different cores. Cores in this computer: {cores()}.")),
                 ("smoothing", t("Сглаживание, 1/N окт.", "Smoothing, 1/N oct."), 3, 48, 1, t("Насколько подробно видеть кривую. 12 — разумно для баса. Больше: программа гонится за узкими зубцами, которые меняются от сдвига головы. Меньше: пропускает настоящие горбы.", "How finely the curve is seen. 12 is sensible for bass. More makes the program chase narrow ripples that change when you move your head. Less hides real peaks.")))):
             q = label(n, "muted"); q.setToolTip(f"<p>{tip}</p>"); sg.addWidget(q, i, 0); x = self.f[k] = num(a, a, b_, 0, "", st, tip); sg.addWidget(x, i, 1)
         self.ncand = label("", "muted", True)
@@ -452,7 +453,8 @@ class OptPage(DockPage):
     def progress(self, g, n, _v):
         if self.busy():
             self.bar.setRange(0, n); self.bar.setValue(g); left = (time.time() - self.t0) / max(g, 1) * (n - g)
-            self.msg.setText(t(f"Поколение {g} из {n}. Осталось около {left:.0f} с.", f"Generation {g} of {n}. About {left:.0f} s left."))
+            x = t(f"Поколение {g} из {n}.", f"Generation {g} of {n}.")          # the first moments go into starting the copies: no forecast yet
+            self.msg.setText(x + t(f" Осталось около {left:.0f} с.", f" About {left:.0f} s left.") if g > n * 0.08 else x)
 
     def staged(self, _k):
         if self.busy():

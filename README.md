@@ -127,9 +127,9 @@ The bundled example has two subs and three seats. One run with the shared PEQ gi
 
 | | Before | After |
 |---|---|---|
-| Deviation from flat at the main seat, 20–120 Hz | 4.8 dB | 0.7 dB |
-| Difference between the seats | 2.0 dB | 1.6 dB |
-| Strongest cancellation between the subs | 8.9 dB | 4.6 dB |
+| Deviation from flat at the main seat, 20–120 Hz | 4.8 dB | 0.6 dB |
+| Difference between the seats | 2.0 dB | 1.5 dB |
+| Strongest cancellation between the subs | 8.9 dB | 1.4 dB |
 
 Your room will give different numbers. Some things no filter can fix: a deep dip caused by the room itself is better solved by moving a sub or the seat. The program says so instead of pouring power into the dip.
 
@@ -168,7 +168,7 @@ Windows may warn about an unknown publisher, because the program has no paid sig
 
 ## How the calculation works
 
-The program takes the measurement of each sub with phase and adds them up as the room does. It tries many combinations of settings, scores each one, and mixes the best ones into new candidates, generation after generation. This is called differential evolution. Then a second method, a quasi-Newton descent, moves all the numbers together to the bottom of the best hollows found. No sound is played during a run and nothing is written. The same measurements and settings give the same result.
+The program takes the measurement of each sub with phase and adds them up as the room does. It tries many combinations of settings, scores each one, and mixes the best ones into new candidates, generation after generation. This is called differential evolution. Then a second method, a quasi-Newton descent, moves all the numbers together to the bottom of the best hollows found. The whole search is repeated several times from different starts, and the best result wins. These restarts run side by side, one per processor core, so a run takes seconds. No sound is played during a run and nothing is written. The same measurements and settings give the same result in the same version.
 
 ## Privacy and safety
 
@@ -176,6 +176,7 @@ The program takes the measurement of each sub with phase and adds them up as the
 - Needs no administrator rights.
 - Hardware access is off until you turn it on.
 - Limits on boost, a subsonic filter and warnings about risky settings help protect the drivers, but the volume is up to you.
+- During a calculation the program starts copies of itself to use all processor cores. They get numbers and return numbers, and close when the run ends. Apart from that it only ever starts `minidsp-rs`, the tool you point it to.
 - `check_safety.py` scans the source for network access and dangerous calls.
 - Settings are kept in `.limealign_qt.json` in your home folder, and each project in a single `.limealign` file.
 

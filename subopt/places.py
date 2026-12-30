@@ -10,7 +10,7 @@ from itertools import combinations, permutations
 
 import numpy as np
 
-from . import optimizer as O
+from . import optimizer as O, pool
 from .polish import polish_many
 from .rew_io import Measurement, load_measurement
 
@@ -106,21 +106,55 @@ def _low(mp, pids, subs, s):
     f = np.geomspace(s.f_lo, s.f_lo * 1.6, 12); return float(np.mean([20 * np.log10(sum(np.interp(f, mp[(p, x)].freq, np.abs(mp[(p, x)].H)) for x in subs) + 1e-12).mean() for p in pids]))
 
 
+def _look(_send, stop, P):
+    """Quick look at one combination: its score."""
+    crowd = []; O.differential_evolution(P.cost, P.lo, P.hi, 40, 8, 1, P.encode_identity(), crowd=crowd); return polish_many(P, crowd, stop, 3, 1)[1]
+
+
+def _full(_send, stop, P):
+    return O.run(P, stop=stop)
+
+
+def _each(p, fn, jobs, stop, finished):
+    """Every job in the copies of the program, or here one after another."""
+    if p is not None:
+        return p.run(fn, jobs, stop=stop, finished=finished)
+    out = []
+    for i, a in enumerate(jobs):
+        if stop() and (out or fn is _look):
+            break
+        out.append(fn(None, stop, *a)); finished(i, out[-1])
+    return out
+
+
 def search(project, progress=None, stop=None):
     """All combinations quickly, the best ones in full. Returns a list of results, the best first."""
-    pids, L = usable(project); mlp = project.mlp_id(); s = copy.deepcopy(project.settings); w = project.pos_weights(); stop = stop or (lambda: False); progress = progress or (lambda k, n, full: None); quick = []
+    stop = stop or (lambda: False); progress = progress or (lambda k, n, full: None); n = pool.workers(len(usable(project)[1]))
+    if n:
+        try:
+            with pool.Pool(n) as p:
+                return _search(project, progress, stop, p)
+        except pool.Unavailable:
+            pass
+    return _search(project, progress, stop, None)
+
+
+def _search(project, progress, stop, p):
+    pids, L = usable(project); mlp = project.mlp_id(); s = copy.deepcopy(project.settings); w = project.pos_weights()
     if not L:
         return []
-    qs = replace(s, use_peq=False, use_allpass=False, use_gain=False, common=None, use_time=False, tol_hold=False, use_zone=False, use_level=False)
-    for i, c in enumerate(L):
-        if stop():
-            break
-        mp, subs, cons = _setup(project, c, pids); P = Quick(mp, pids, subs, mlp, cons, qs, w); crowd = []; O.differential_evolution(P.cost, P.lo, P.hi, 40, 8, 1, P.encode_identity(), crowd=crowd); x, f = polish_many(P, crowd, stop, 3, 1); quick.append((f, i, c)); progress(i + 1, len(L), False)
-    quick.sort(key=lambda z: z[:2]); out = []; fs = replace(s, generations=60, restarts=1, use_zone=False); top = quick[:FULL]
-    for k, (_f, _i, c) in enumerate(top):
-        if stop() and out:
-            break
-        mp, subs, cons = _setup(project, c, pids); P = O.Problem(mp, pids, subs, mlp, cons, fs, w); r = O.run(P, stop=stop); m = r["metrics"]; wf, ws, we = P.weights; out.append(dict(combo=c, params=r["params"], metrics=m, positions=r["positions"], low=_low(mp, pids, subs, s), score=wf * m["flat"] + ws * m["stsv"] + we * m["eff"])); progress(k + 1, len(top), True)
+    qs = replace(s, use_peq=False, use_allpass=False, use_gain=False, common=None, use_time=False, tol_hold=False, use_zone=False, use_level=False); fs = replace(s, generations=60, restarts=1, use_zone=False)
+
+    def make(cls, c, st):
+        mp, subs, cons = _setup(project, c, pids); return cls(mp, pids, subs, mlp, cons, st, w)
+
+    def tick(n, full):
+        k = iter(range(1, n + 1)); return lambda _i, _r: progress(next(k), n, full)
+    f = _each(p, _look, ((make(Quick, c, qs),) for c in L), stop, tick(len(L), False)); quick = sorted((v, i, L[i]) for i, v in enumerate(f) if v is not None); top = [c for _v, _i, c in quick[:FULL]]
+    P = [make(O.Problem, c, fs) for c in top]; res = _each(p, _full, ((x,) for x in P), stop, tick(len(P), True)); out = []
+    for c, x, r in zip(top, P, res):
+        if r is not None:
+            m = r["metrics"]; wf, ws, we = x.weights; mp, subs, _c = _setup(project, c, pids); out.append(dict(combo=c, params=r["params"], metrics=m, positions=r["positions"], low=_low(mp, pids, subs, s), score=wf * m["flat"] + ws * m["stsv"] + we * m["eff"]))
     out.sort(key=lambda z: z["score"]); hi = max((z["low"] for z in out), default=0.0)
     for z in out:
         z["low"] -= hi

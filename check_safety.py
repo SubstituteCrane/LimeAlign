@@ -10,6 +10,8 @@ Allowed exceptions, for work with the hardware and only in their own files:
   that is only when you press a measuring button;
 * limeqt/guide.py may ask the system to open the project page in the browser (addresses are in limeqt/base.py), only on a click;
 * limeqt/hw.py and limeqt/main.py may replace their own settings file and the project file (os.replace);
+* subopt/pool.py may start copies of this same program to share a calculation between the processor cores, and
+  limealign_qt.py may call freeze_support, which those copies need in the ready builds;
 * subopt/minidsp_cli.py may start one program, minidsp-rs, whose path you
   gave yourself. The check makes sure it is started with a list of arguments and shell=False
   (without the Windows command line).
@@ -43,6 +45,8 @@ HW_DPI = os.path.join("subopt", "hidpi.py")
 DPI_CALLS = {"SetProcessDpiAwareness", "SetProcessDPIAware"}
 
 
+POOL = os.path.join("subopt", "pool.py")
+POOL_NAMES = {"get_context", "parent_process"}          # nothing else of multiprocessing: no network listeners, no managers, no other executable
 OPEN_URL = os.path.join("limeqt", "guide.py")
 
 
@@ -85,10 +89,16 @@ def check_file(path, rel=""):
                     continue
                 if top == "ctypes" and rel == HW_DPI and isinstance(node, ast.Import) and id(node) in lazy:
                     continue
+                if top == "multiprocessing" and n == top and (rel == POOL and isinstance(node, ast.Import) or rel == "limealign_qt.py" and isinstance(node, ast.ImportFrom) and [a.name for a in node.names] == ["freeze_support"]):
+                    continue
+                if top == "concurrent" and rel != POOL and not (isinstance(node, ast.ImportFrom) and n == "concurrent.futures" and [a.name for a in node.names] == ["ThreadPoolExecutor"]):
+                    problems.append(f"{path}:{node.lineno}: копии программы (concurrent) вне pool.py")
                 if top in FORBIDDEN_MODULES:
                     problems.append(f"{path}:{node.lineno}: импорт запрещённого модуля {n}")
                 elif top not in ALLOWED_IMPORTS:
                     problems.append(f"{path}:{node.lineno}: импорт неизвестного модуля {n} — проверьте вручную")
+        elif isinstance(node, ast.Attribute) and _root(node) == "multiprocessing" and node.attr not in POOL_NAMES | {"join"}:
+            problems.append(f"{path}:{node.lineno}: недопустимое обращение к multiprocessing: {node.attr}")
         elif isinstance(node, ast.Call):
             fn = node.func
             for kw in node.keywords:
@@ -155,6 +165,7 @@ def main():
     print("\nЧисто: нет сетевых модулей, eval/exec, удаления файлов.")
     print("Оборудование: звуковая карта — только в subopt/audio_io.py (по нажатию кнопки);")
     print("запуск программы — только minidsp-rs в subopt/minidsp_cli.py, списком аргументов, shell=False;")
+    print("копии самой программы для расчёта — только в subopt/pool.py.")
 
 
 if __name__ == "__main__":

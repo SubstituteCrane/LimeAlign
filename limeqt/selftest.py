@@ -15,6 +15,7 @@ def run(args):
         from . import base as B, hw as H, main as M
         H.CONFIG = os.path.join(tmp, "settings.json"); H.OLD_CONFIG = os.path.join(tmp, "none.json")
         say(f"{B.APP} {B.VERSION} · Python {platform.python_version()} · {platform.platform()}")
+        from subopt import optimizer as O, pool
         from subopt.audio_io import SoundCard, _sd
         say("PortAudio: " + _sd().get_portaudio_version()[1]); say(f"sound devices: {len(SoundCard.devices())}")
         cfg = H.Config(); app = M.make_app(cfg); M.Main.may_exit = lambda s, busy: True
@@ -32,6 +33,15 @@ def run(args):
             w = M.Main(cfg); w.show(); w.set_project(M.demo())
             if len(w.project.measurements) != 6 or app.windowIcon().isNull():
                 raise RuntimeError("data files are missing")
+            if lang == "ru":
+                p, s = w.project, w.project.settings; s.generations, s.restarts = 60, 3; pids, mp = p.opt_inputs(); a = (mp, pids, [x["id"] for x in p.subs], p.mlp_id(), p.cons_list(), s, p.pos_weights())
+                was, pool.allowed = pool.allowed, False; one = O.run(O.Problem(*a))["params"]; pool.allowed, pool.force = was, 2; heard = []
+                with pool.Pool(2) as q:
+                    res = q.run(O._search_job, ((O.Problem(*a), r, None, 60, False, False, 20) for r in range(3)), lambda *m: heard.append(m))
+                two = O.apply_level(O.Problem(*a), min(res, key=lambda x: x[1])[0])[0]
+                if one != two or not heard:
+                    raise RuntimeError("copies of the program give a different result")
+                say(f"copies of the program: OK, cores: {pool.cores()}"); w.set_project(M.demo())
             for k in w.pages:
                 w.show_page(k); t0 = time.time(); pump(lambda: time.time() - t0 > 0.1, 5)
             if lang == "en":

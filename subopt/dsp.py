@@ -59,6 +59,55 @@ def resp(b, a, z):
     return num / den
 
 
+class Wave:
+    """Fast responses of many PEQ and all-pass filters on a grid of frequencies that does not change.
+
+    On the unit circle a biquad turned by one sample needs no complex powers. With R = 4·(sin²(w0/2) - sin²(w/2)) and
+    I = sin(w0)·sin(w)/Q a PEQ is (R + j·I·A) / (R + j·I/A) and an all-pass is (R - j·I) / (R + j·I).
+    This is the same filter as in peq_coeffs and allpass_coeffs, but nothing is lost to the subtraction of nearly equal numbers."""
+
+    def __init__(self, f, fs):
+        self.fs = fs; w = 2 * np.pi * np.asarray(f) / fs; k = 1e5       # k cancels out in the division; it keeps long products of small numbers away from zero
+        self.h, self.s, self.k = 4 * k * np.sin(w / 2) ** 2, k * np.sin(w), 4 * k
+
+    def _parts(self, fc, q):
+        w0 = 2 * np.pi * fc / self.fs
+        return (self.k * np.sin(w0 / 2) ** 2)[:, None] - self.h, np.sin(w0) / q
+
+    def peq(self, X):
+        """X: one row per candidate, columns fc, gain, Q, fc, gain, Q, … Returns the response of the whole chain, with a single division."""
+        N = D = None
+        for i in range(0, X.shape[1], 3):
+            R, m = self._parts(X[:, i], X[:, i + 2]); A = 10 ** (X[:, i + 1] / 40); n = np.empty(R.shape, complex); d = np.empty(R.shape, complex)
+            n.real = d.real = R; np.multiply((m * A)[:, None], self.s, out=n.imag); np.multiply((m / A)[:, None], self.s, out=d.imag)
+            if N is None:
+                N, D = n, d
+            else:
+                N *= n; D *= d
+        N /= D; return N
+
+    def allpass(self, X):
+        """X: columns fc, Q, fc, Q, … The numerator is the mirror image of the denominator, so only one of them is needed."""
+        N = None
+        for i in range(0, X.shape[1], 2):
+            R, m = self._parts(X[:, i], X[:, i + 1]); n = np.empty(R.shape, complex); n.real = R; np.multiply(-m[:, None], self.s, out=n.imag)
+            if N is None:
+                N = n
+            else:
+                N *= n
+        N /= np.conj(N); return N
+
+
+def absq(x):
+    """Squared magnitude, without the square root that np.abs takes."""
+    return x.real ** 2 + x.imag ** 2
+
+
+def db10(x):
+    """10·log10(x). The natural logarithm is the fast one in numpy."""
+    return np.log(x) * (10 / np.log(10))
+
+
 def zgrid(f, fs):
     return np.exp(1j * 2 * np.pi * np.asarray(f) / fs)
 

@@ -6,14 +6,13 @@ The model: the sum of the complex responses of the subs at every position, multi
 from __future__ import annotations
 
 import copy
-import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, asdict, replace
 
 import numpy as np
 
-from . import device, dsp
+from . import device, dsp, pool
 from .polish import polish, polish_many
 
 FS_MODEL = 96000.0
@@ -89,7 +88,7 @@ class OptSettings:
     broadband_guard: float = 4.0  # dB: forbids imitating gain with wide PEQ cuts
     generations: int = 150
     pop_factor: int = 8
-    restarts: int = 2
+    restarts: int = 6             # independent searches; they run side by side on different cores
     use_time: bool = False        # do not smear the bass in time: an all-pass stays only when it clearly helps
     seed: int = 1
     mains: dict | None = None     # blend with the main speakers (mains.py)
@@ -212,7 +211,7 @@ class Problem:
                 self.H[i, j] = dsp.interp_complex(m.freq, m.H, self.f)
         self.S = dsp.smoothing_matrix(self.f, s.smoothing)
         self.T = target_curve(self.f, s)
-        self.z = dsp.zgrid(self.f, FS_MODEL)
+        self.wave = dsp.Wave(self.f, FS_MODEL)
         self.hp = np.ones((len(sub_ids), F), complex)
         for j, c in enumerate(cons):
             self.hp[j] = fixed_resp(c, self.f, FS_MODEL)
@@ -222,6 +221,12 @@ class Problem:
         self.pw = None if np.allclose(w, w[0]) or w.sum() <= 0 else w / w.sum()       # None: all seats matter equally
         self.time = self._time_grid() if s.use_time else None
         self._build_layout()
+
+    def __getstate__(self):                  # on its way to another process: the function is made again there
+        return {k: v for k, v in self.__dict__.items() if k != "snap"}
+
+    def __setstate__(self, d):
+        self.__dict__.update(d); self.snap = device.make_snap(self, self.dev) if self.dev else (lambda X: X)
 
     def _time_grid(self):
         """Matrix that turns the response at the main seat into its envelope in time."""
@@ -310,31 +315,29 @@ class Problem:
 
     # ---- scoring ----
     def _filters(self, X: np.ndarray):
-        n = X.shape[0]; F = len(self.f); C = np.atleast_2d(self.Cc)       # one shared response, or one per row while everything is tuned together
+        n = X.shape[0]; F = len(self.f); C = np.atleast_2d(self.Cc); Ca = np.abs(C)       # one shared response, or one per row while everything is tuned together
         Fc = np.empty((n, len(self.cons), F), complex)
         Fm = np.empty((n, len(self.cons), F))
         for j, (o, nap, npq) in enumerate(self.layout):
             d = X[:, o]; pol = np.where(X[:, o + 1] > 0.5, -1.0, 1.0); g = 10 ** (X[:, o + 2] / 20)
-            Hc = np.exp(-1j * 2 * np.pi * self.f[None, :] * d[:, None] / 1000) * (pol * g)[:, None]
-            Hm = np.repeat(g[:, None], F, 1)
-            for k in range(nap):
-                b, a = dsp.allpass_coeffs(X[:, o + 3 + 2 * k], X[:, o + 4 + 2 * k], FS_MODEL)
-                Hc = Hc * dsp.resp(b, a, self.z)
-            for k in range(npq):
-                i = o + 3 + 2 * nap + 3 * k
-                b, a = dsp.peq_coeffs(X[:, i], X[:, i + 1], X[:, i + 2], FS_MODEL)
-                r = dsp.resp(b, a, self.z); Hc = Hc * r; Hm = Hm * np.abs(r)
+            ph = d[:, None] * (-2 * np.pi / 1000 * self.f); Hc = np.empty((n, F), complex); Hc.real = np.cos(ph); Hc.imag = np.sin(ph); Hc *= (pol * g)[:, None]
+            i = o + 3 + 2 * nap; Fm[:, j] = g[:, None] * Ca
+            if nap:                                  # an all-pass does not change the magnitude
+                Hc *= self.wave.allpass(X[:, o + 3:i])
+            if npq:
+                R = self.wave.peq(X[:, i:i + 3 * npq]); Hc *= R; Fm[:, j] *= np.sqrt(dsp.absq(R))
             Fc[:, j] = Hc * (self.hp[j][None] * C)
-            Fm[:, j] = Hm * np.abs(C)
         return Fc, Fm
+
+    def smooth(self, P):
+        """Smoothed level in dB. All curves go through the matrix as one table: many small products take several times longer."""
+        return dsp.db10((P.reshape(-1, P.shape[-1]) @ self.S.T).reshape(P.shape) + 1e-20)
 
     def metrics(self, X: np.ndarray) -> dict:
         Fc, Fm = self._filters(X)
         tot = np.einsum("psf,nsf->npf", self.H, Fc)
-        P = np.abs(tot) ** 2
-        L = 10 * np.log10(P @ self.S.T + 1e-20)
-        coh = np.einsum("psf,nsf->npf", np.abs(self.H), np.abs(Fc)) ** 2
-        Lc = 10 * np.log10(coh @ self.S.T + 1e-20)
+        L = self.smooth(dsp.absq(tot))
+        Lc = self.smooth(np.einsum("psf,nsf->npf", np.abs(self.H * self.hp), Fm) ** 2)
         dev = L[:, 0] - self.T[None, :]
         dev = dev - dev.mean(1, keepdims=True)
         flat = np.sqrt((dev ** 2).mean(1))
@@ -346,7 +349,7 @@ class Problem:
             zone = None
         stsv = self.spread_pos(L)
         eff = (Lc - L).mean((1, 2)) if self.pw is None else self.mean_pos((Lc - L).mean(2))
-        FdB = 20 * np.log10(np.maximum(Fm, 1e-9))
+        FdB = 2 * dsp.db10(np.maximum(Fm, 1e-9))
         return dict(flat=flat, stsv=stsv, eff=eff, FdB=FdB, L=L, deep=np.maximum(Lc[:, 0] - L[:, 0] - DEEP, 0.0).max(1), time=self.spread_ms(tot[:, 0]) if self.time else None, goal=zone if zone is not None else band if band is not None else flat)
 
     def band_cost(self, dev, flat):
@@ -415,13 +418,22 @@ def free_params(cons, s) -> int:
 
 
 def parallel_cost(cost, size):
-    """Compute the population in parts on several cores (up to 4 threads; numpy releases the GIL).
-    Returns (function, pool or None)."""
-    k = min(4, os.cpu_count() or 1, size // 100)
-    if k < 2:
+    """Compute the population in parts, on several cores if there are any (numpy releases the GIL).
+    The parts depend only on the size of the population, so the result does not depend on the processor. Returns (function, pool or None)."""
+    parts = min(4, size // 100); k = min(parts, pool.threads or pool.cores())
+    if parts < 2:
         return cost, None
-    pool = ThreadPoolExecutor(k)
-    return (lambda X: np.concatenate(list(pool.map(cost, np.array_split(X, k))))), pool
+    if k < 2:
+        return (lambda X: np.concatenate([cost(x) for x in np.array_split(X, parts)])), None
+    ex = ThreadPoolExecutor(k)
+    return (lambda X: np.concatenate(list(ex.map(cost, np.array_split(X, parts))))), ex
+
+
+def triples(rng, n):
+    """n random triples of different numbers below n, all triples equally likely, without a loop over candidates."""
+    a, b, c = rng.integers(0, n, n), rng.integers(0, n - 1, n), rng.integers(0, n - 2, n)
+    b += b >= a; lo, hi = np.minimum(a, b), np.maximum(a, b); c += c >= lo; c += c >= hi
+    return np.stack([a, b, c], 1)
 
 
 def differential_evolution(cost, lo, hi, generations=400, pop_factor=8, seed=1, x0=None,
@@ -439,7 +451,7 @@ def differential_evolution(cost, lo, hi, generations=400, pop_factor=8, seed=1, 
     for gen in range(generations):
         if stop is not None and stop():
             break
-        idx = np.array([rng.choice(NP, 3, replace=False) for _ in range(NP)])
+        idx = triples(rng, NP)
         F = rng.uniform(0.5, 1.0, (NP, 1))
         mutant = pop[idx[:, 0]] + F * (pop[idx[:, 1]] - pop[idx[:, 2]])
         # "best/1" for a part of the population speeds up convergence
@@ -575,9 +587,7 @@ class CommonProblem:
         return np.clip(x, self.lo, self.hi)
 
     def cost(self, X):
-        X = self.snap(X); P = self.p; C = np.zeros((len(X), len(P.f)))
-        for i in range(3, X.shape[1], 3):
-            C += 20 * np.log10(np.abs(dsp.resp(*dsp.peq_coeffs(X[:, i], X[:, i + 1], X[:, i + 2], FS_MODEL), P.z)))
+        X = self.snap(X); P = self.p; C = dsp.db10(dsp.absq(P.wave.peq(X[:, 3:])))
         dev = self.L[None] + (C @ P.S.T)[:, None, :] - P.T; dev = dev - dev.mean(2, keepdims=True)
         use = range(dev.shape[1]) if P.s.use_zone else (0,); wz = P.pw if P.s.use_zone and P.pw is not None else np.full(dev.shape[1], 1 / len(use)); out = np.zeros(len(X)); mid = (P.f >= 40) & (P.f <= 110)
         for k in use:
@@ -602,9 +612,7 @@ class JointProblem:
         a, b = prob.snap, self.c.snap; self.snap = (lambda X: np.concatenate([a(X[..., :self.D]), b(X[..., self.D:])], -1)) if self.dev else (lambda X: X)
 
     def cost(self, X):
-        P = self.p; X = self.snap(X); Y = X[:, self.D:]; C = np.repeat(self.A[None], len(X), 0)
-        for i in range(3, Y.shape[1], 3):
-            C = C * dsp.resp(*dsp.peq_coeffs(Y[:, i], Y[:, i + 1], Y[:, i + 2], FS_MODEL), P.z)
+        P = self.p; X = self.snap(X); Y = X[:, self.D:]; C = self.A * P.wave.peq(Y[:, 3:])
         old, snap = P.Cc, P.snap; P.Cc = C; P.snap = lambda Z: Z
         try:
             return P.cost(X[:, :self.D])
@@ -654,60 +662,110 @@ def tune_common(prob, params, G, seed, stop):
     return with_common(params, dict(cp.eq(x), allpass=(old or {}).get("allpass", [])))
 
 
+def _plan(use_c, start_params):
+    """Steps of one search: (weight of flatness, part of the generations)."""
+    return [(0.3, 0.55), (1.0, 0.45)] if use_c and start_params is None else [(1.0, 1.0)]
+
+
+def _search(prob, r, start_params, G, use_c, stop=None, progress=None, snapshot=None, stage=None, every=20):
+    """One independent search number r. Returns (settings, score).
+
+    progress(generation, best score); snapshot(early, score, settings, generation, flatness, spread)."""
+    s = prob.s; plan = _plan(use_c, start_params); cur = start_params; done = 0; best, best_f = None, np.inf
+    for step, (fk, part) in enumerate(plan):
+        g_n = max(1, int(G * part)); x0 = prob.encode_identity(); prob.flat_k = fk
+        if cur is not None:
+            x0 = np.clip(params_to_x(prob, cur), prob.lo, prob.hi)
+        else:
+            prob.set_common(None)
+        prog = snap = None
+        if progress is not None:
+            def prog(g, n, fv, d=done):
+                progress(d + g, min(fv, best_f))
+        if snapshot is not None:
+            def snap(x, g, fv, d=done, early=fk < 1):
+                eq = prob.common; prm, _ = apply_level(prob, prob.finish(x)); mm = prob.metrics(params_to_x(prob, prm)[None]); prob.set_common(eq)
+                snapshot(early, fv, prm, d + g, float(mm["flat"][0]), float(mm["stsv"][0]))
+        cost, ex = parallel_cost(prob.cost, candidates(s.pop_factor, int((prob.hi > prob.lo).sum()))); crowd = []
+        try:
+            x, _fv = differential_evolution(cost, prob.lo, prob.hi, g_n, s.pop_factor, s.seed + r + 17 * step, x0=x0, progress=prog, stop=stop, on_best=snap, every=every, crowd=crowd)
+        finally:
+            if ex is not None:
+                ex.shutdown()
+        if stage is not None and step == len(plan) - 1:
+            stage("polish")
+        y, _fv = polish_many(prob, crowd, stop); prob.flat_k = 1.0; done += g_n; cand = [prob.finish(x), prob.finish(y)]
+        if use_c:
+            cand.append(tune_common(prob, cand[-1], g_n // 2, s.seed + r, stop))
+            if step == len(plan) - 1:
+                j = JointProblem(prob, cand[-1]); y, _fv = polish(j, j.start, stop); cand.append(j.finish(y))
+        for c in cand:
+            v = float(prob.cost(params_to_x(prob, c)[None])[0])
+            if v < best_f:
+                best, best_f = c, v
+        cur = cand[-1]
+        if stop is not None and stop():
+            break
+    return best, best_f
+
+
+def _search_job(send, stop, prob, r, start_params, G, use_c, watch, every):
+    """The same in a copy of the program."""
+    return _search(prob, r, start_params, G, use_c, stop, lambda g, f: send("progress", g, f), (lambda *a: send("snapshot", *a)) if watch else None, lambda k: send("stage", k), every)
+
+
+class _News:
+    """Joins the reports of several searches into one: how much is done and the best settings so far."""
+
+    def __init__(self, runs, per, progress, snapshot, stage):
+        self.runs, self.per, self.cb = runs, per, (progress, snapshot, stage); self.gen = {}; self.low = self.seen = np.inf; self.ended = 0
+
+    def __call__(self, r, kind, *a):
+        progress, snapshot, stage = self.cb
+        if kind == "progress":
+            self.gen[r] = a[0]; self.low = min(self.low, a[1])
+            if progress is not None:
+                progress(sum(self.gen.values()), self.runs * self.per, self.low)
+        elif kind == "stage":
+            self.ended += 1
+            if stage is not None and self.ended == self.runs:
+                stage(a[0])
+        elif snapshot is not None:                # the first steps of a search are judged differently: only one of the searches shows them
+            early, fv, prm, _g, flat, stsv = a
+            if early and (r or self.seen < np.inf) or not early and fv > self.seen:
+                return
+            self.seen = self.seen if early else fv; snapshot(prm, sum(self.gen.values()), flat, stsv)
+
+
 def run(prob: Problem, progress=None, stop=None, start_params=None, generations=None, snapshot=None, every=20, stage=None) -> dict:
     """start_params: begin the search from these parameters (used by the feedback loop).
 
     With a shared PEQ the search goes in steps: the subs' own filters (above all, the subs must not cancel each other and the seats must be alike),
-    the shared PEQ on the sum, the own filters again with the shared one in place, the shared one again. Fine tuning follows."""
+    the shared PEQ on the sum, the own filters again with the shared one in place, the shared one again. Fine tuning follows.
+    The restarts are independent. They run side by side in copies of the program, or here one after another; the result is the same."""
     s = prob.s; t0 = time.time(); runs = max(1, s.restarts); G = generations or s.generations
     use_c = bool(s.common) and s.n_common > 0 and int(s.common.get("n", 0)) > 0 and prob.toggles["peq"]
     if not use_c and start_params is not None and common_of(start_params) and not s.common:
         start_params = fold(start_params)       # there is no shared place any more
-    plan = [(0.3, 0.55), (1.0, 0.45)] if use_c and start_params is None else [(1.0, 1.0)]
-    total = runs * sum(max(1, int(G * k)) for _w, k in plan); done = 0
-    score = lambda prm: float(prob.cost(params_to_x(prob, prm)[None])[0])
-    best, best_f = None, np.inf
-    for r in range(runs):
-        cur = start_params
-        for step, (fk, part) in enumerate(plan):
-            g_n = max(1, int(G * part)); x0 = prob.encode_identity(); prob.flat_k = fk
-            if cur is not None:
-                x0 = np.clip(params_to_x(prob, cur), prob.lo, prob.hi)
-            else:
-                prob.set_common(None)
-            prog = snap = None
-            if progress is not None:
-                def prog(g, n, fv, d=done):
-                    progress(d + g, total, min(fv, best_f))
-            if snapshot is not None:
-                def snap(x, g, fv, prev=best_f, d=done, early=fk < 1):
-                    if fv > prev and not early:   # the new restart is still worse than what was found: do not show it
-                        return
-                    eq = prob.common; prm, _ = apply_level(prob, prob.finish(x)); mm = prob.metrics(params_to_x(prob, prm)[None]); prob.set_common(eq)
-                    snapshot(prm, d + g, float(mm["flat"][0]), float(mm["stsv"][0]))
-            cost, pool = parallel_cost(prob.cost, candidates(s.pop_factor, int((prob.hi > prob.lo).sum())))
-            crowd = []
-            try:
-                x, _fv = differential_evolution(cost, prob.lo, prob.hi, g_n, s.pop_factor, s.seed + r + 17 * step, x0=x0, progress=prog, stop=stop, on_best=snap, every=every, crowd=crowd)
-            finally:
-                if pool is not None:
-                    pool.shutdown()
-            if stage is not None and step == len(plan) - 1:
-                stage("polish")
-            y, _fv = polish_many(prob, crowd, stop); prob.flat_k = 1.0; done += g_n; cand = [prob.finish(x), prob.finish(y)]
-            if use_c:
-                cand.append(tune_common(prob, cand[-1], g_n // 2, s.seed + r, stop))
-                if step == len(plan) - 1:
-                    j = JointProblem(prob, cand[-1]); y, _fv = polish(j, j.start, stop); cand.append(j.finish(y))
-            for c in cand:
-                v = score(c)
-                if v < best_f:
-                    best, best_f = c, v
-            cur = cand[-1]
+    per = sum(max(1, int(G * k)) for _w, k in _plan(use_c, start_params)); found = None; n = pool.workers(runs)
+    if n:
+        a = time.perf_counter(); prob.cost(np.repeat(prob.encode_identity()[None], candidates(s.pop_factor, int((prob.hi > prob.lo).sum())), 0))
+        n = n if (time.perf_counter() - a) * per * runs > 1.5 else 0        # starting the copies takes about a second: a short run is quicker here
+    if n:
+        try:
+            with pool.Pool(n) as p:
+                found = p.run(_search_job, ((prob, r, start_params, G, use_c, snapshot is not None, every) for r in range(runs)), _News(runs, per, progress, snapshot, stage), stop)
+        except pool.Unavailable:
+            found = None
+    if found is None:
+        news = _News(runs, per, progress, snapshot, stage); found = []
+        for r in range(runs):
+            found.append(_search(prob, r, start_params, G, use_c, stop, lambda g, f: news(r, "progress", g, f), (lambda *a: news(r, "snapshot", *a)) if snapshot is not None else None, lambda k: news(r, "stage", k), every))
             if stop is not None and stop():
                 break
-        if stop is not None and stop():
-            break
+    best = min((x for x in found if x is not None and x[0] is not None), key=lambda x: x[1], default=(None, 0))[0]
+    if best is None:
+        best = prob.finish(prob.encode_identity())
     params = best
     if s.use_time and prob.toggles["allpass"]:
         prob, params = drop_allpass(prob, params, stop)

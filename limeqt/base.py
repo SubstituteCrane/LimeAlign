@@ -11,7 +11,7 @@ from PySide6 import QtCore, QtGui, QtWidgets as W
 from PySide6.QtCore import Qt
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VERSION = "1.0 beta 12"
+VERSION = "1.0 beta 14"
 AUTHOR = "SubstituteCrane"
 REPO = "https://github.com/SubstituteCrane/LimeAlign"
 BEER = ""                       # donation page; while it is empty there is no button

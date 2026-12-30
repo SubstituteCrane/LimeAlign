@@ -244,10 +244,10 @@ def advise(p) -> list[dict]:
                          "В среднем по точкам они заметно мешают друг другу. Поднимите вес «Гашение сабов» и пересчитайте.",
                          "Поставить вес 1", lambda q: setattr(q.settings, "w_eff", 1.0)))
     out += _after(p, s, scn, cons, mp, mlp)
-    if s.generations * s.restarts > 1000:
-        out.append(_item("info", f"Очень долгий поиск: {s.generations * s.restarts} поколений",
+    if s.generations > 500:
+        out.append(_item("info", f"Очень долгий поиск: {s.generations} поколений",
                          t2("После поиска идёт точная доводка, поэтому много поколений почти ничего не дают. Хватает 150, а чтобы выжать больше, лучше прибавить перезапусков.", "Fine tuning follows the search, so many generations give almost nothing. 150 is enough; to squeeze out more, raise the restarts instead."),
-                         t2("Поставить 150 и 3 перезапуска", "Set 150 and 3 restarts"), lambda q: (setattr(q.settings, "generations", 150), setattr(q.settings, "restarts", 3))))
+                         t2("Поставить 150 и 6 перезапусков", "Set 150 and 6 restarts"), lambda q: (setattr(q.settings, "generations", 150), setattr(q.settings, "restarts", max(6, q.settings.restarts)))))
     if scn.get("mode") != "feedback":
         where = "введите настройки в ваш эквалайзер" if dev else "загрузите фильтры через «Фидбэк EQ» или из файлов"
         out.append(_item("todo", "Проверьте результат замером",
