@@ -29,6 +29,7 @@ class SweepSettings:
     level_dbfs: float = -12.0
     fft_len: int = 262144         # 256k at 48 kHz: a resolution of 0.18 Hz
     pre_s: float = 0.5            # silence at the beginning (to estimate the noise)
+    lead_s: float = 2.5           # a tone before the measurement: wakes the receiver and the subs, and shows that the path plays from the start; 0: none
     tail_s: float = 3.0           # tail after the sweep (reverberation of the room)
     ref_mode: str = "acoustic"    # 'acoustic' | 'none'
     ref_f1: float = 500.0
@@ -79,7 +80,7 @@ def band_noise(fs, T, f1, f2, level_dbfs, seed=0):
 
 @dataclass
 class Segment:
-    kind: str           # 'ref' | 'sweep'
+    kind: str           # 'lead' | 'ref' | 'sweep'
     channel: int        # output channel (from 0)
     start: int          # first sample in the stream
     signal: np.ndarray = field(repr=False)
@@ -100,11 +101,33 @@ class Plan:
         return y
 
 
+def lead_freq(st):
+    return float(np.clip(np.sqrt(st.f1 * st.f2), 30.0, 60.0))
+
+
+def heard_after(rec, seg, st, gain, lat):
+    """How late the lead tone was heard, s: 0 = from its start, inf = the path was silent all along. None: it cannot be told (too much noise).
+    gain: how loud the path is at this frequency according to the sweep."""
+    fs = st.fs; n = int(0.15 * fs); z = rec * np.exp(-2j * np.pi * lead_freq(st) * np.arange(len(rec)) / fs)
+    c = np.concatenate([[0], np.cumsum(z)]); env = 2 * np.abs(c[n:] - c[:-n]) / n         # env[i]: mean over n samples from i
+    want = gain * 10 ** (clamp_level(st.level_dbfs) / 20); noise = float(np.max(env[:max(1, int(st.pre_s * fs) - n)]))
+    if want < 5 * noise:
+        return None
+    a = seg.start + int(lat * fs); b = min(len(env), a + len(seg.signal) - n); hit = np.nonzero(env[a:b] > 0.5 * want)[0]
+    return float(hit[0]) / fs if len(hit) else np.inf
+
+
 def build_plan(st: SweepSettings, n_out: int, sweep_channels: list[tuple[int, str]], ref_channel: int | None) -> Plan:
     """sweep_channels: a list of (channel, label), several sweeps in a row in one stream."""
     fs = st.fs
     pos = int(st.pre_s * fs)
     segs = []
+    if st.lead_s > 0 and sweep_channels:
+        n = int(max(1.0, st.lead_s) * fs); k = int(0.2 * fs); w = np.ones(n); w[:k] = 0.5 - 0.5 * np.cos(np.pi * np.arange(k) / k); w[-k:] = w[:k][::-1]
+        x = w * np.sin(2 * np.pi * lead_freq(st) * np.arange(n) / fs) * 10 ** (clamp_level(st.level_dbfs) / 20)
+        for ch in dict(sweep_channels):
+            segs.append(Segment("lead", ch, pos, x, "lead"))
+        pos += n + fs
     if st.ref_mode == "acoustic" and ref_channel is not None:
         r = log_sweep(fs, st.ref_f1, st.ref_f2, st.ref_len_s, st.ref_level_dbfs, fade_ms=10)
         segs.append(Segment("ref", ref_channel, pos, r, "ref"))
@@ -176,6 +199,7 @@ class Result:
     snr_db: float
     notes: list
     lat: dict = field(default_factory=dict)     # tag -> arrival delay of the sweep, s
+    late_s: float | None = None                 # how late the lead tone was heard (heard_after)
     harm: dict | None = None                    # harmonics from the sweep (harmonics.track), dB SPL or dBFS
 
 
@@ -200,17 +224,21 @@ def analyze(rec: np.ndarray, plan: Plan, st: SweepSettings, cal=None) -> Result:
         rn = min(n_fft, 1 << int(np.ceil(np.log2(len(ref[0].signal) + fs))))
         fr, Hr = _deconv(rec, ref[0], rn, st.ref_f1, st.ref_f2, fs)
         t_ref, amp = _peak_time(fr, Hr, fs, rn)
-        if t_ref > 0.5 * rn / fs:
+        # a chirp that was heard gives one sharp peak; noise gives many equal ones, the highest is about 5 times their rms
+        sharp = amp / (np.sqrt(np.mean(np.fft.irfft(Hr, rn) ** 2)) + 1e-20)
+        if t_ref > 0.5 * rn / fs or sharp < 12:
             notes.append("опорный сигнал не найден — проверьте канал опоры")
             t_ref = None
     fo = out_grid()
-    out = {}; lat = {}
+    out = {}; lat = {}; late = None; lead = next((s for s in plan.segments if s.kind == "lead"), None)
     sig_rms = []
     for s in [s for s in plan.segments if s.kind == "sweep"]:
         f, H = _deconv(rec, s, n_fft, st.f1 * 0.9, st.f2 * 1.1, fs)
         tp, _ = _peak_time(f, H, fs, n_fft)
         lat[s.tag] = tp
         Hw = _window(f, H, n_fft, fs, tp, st.ir_left_ms, st.ir_right_ms)
+        if lead is not None and late is None:
+            late = heard_after(rec, lead, st, float(np.interp(lead_freq(st), f, np.abs(Hw))), tp)
         if t_ref is not None:
             # Both impulse responses are counted from the start of their segments in one stream, the latency is common.
             # Subtract the arrival time of the reference: 0 = arrival of the reference (like the acoustic reference in REW).
@@ -225,7 +253,7 @@ def analyze(rec: np.ndarray, plan: Plan, st: SweepSettings, cal=None) -> Result:
     snr = (min(sig_rms) - noise) if sig_rms else 0.0
     if sig_rms and snr < 25:
         notes.append(f"низкий запас над шумом ({snr:.0f} дБ) — увеличьте уровень или уберите шум")
-    return Result(out, t_ref, float(peak), float(noise), float(snr), notes, lat)
+    return Result(out, t_ref, float(peak), float(noise), float(snr), notes, lat, late)
 
 
 def spl_offset(st: SweepSettings, cal=None):
@@ -309,7 +337,7 @@ class Calibration:
 
 # ---------------------------------------------------------------- to Measurement
 def to_measurement(mid, name, fo, H, st: SweepSettings, t_ref, extra=None) -> Measurement:
-    meta = dict(origin="builtin", sweep_dbfs=st.level_dbfs, fs=st.fs, f1=st.f1, f2=st.f2,
+    meta = dict(origin="builtin", sweep_dbfs=st.level_dbfs, lead_s=st.lead_s, fs=st.fs, f1=st.f1, f2=st.f2,
                 timing_ref="acoustic" if t_ref is not None else "none", has_phase=True,
                 dated=time.strftime("%Y-%m-%d"), time=time.strftime("%H:%M"), units="dB rel. (dBFS in / dBFS out)")
     meta.update(extra or {})

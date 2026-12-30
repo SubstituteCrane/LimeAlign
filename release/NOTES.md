@@ -1,23 +1,28 @@
-## What's new since beta 12
+## An important fix for miniDSP users
 
-- **All processor cores at work.** Restarts are computed side by side, each on its own core. Choosing places for the subs uses all cores too.
-- **The calculation itself is about twice as fast**, on any computer and in every mode.
-- **Better results by default.** A run now makes 6 restarts instead of 2 and keeps the best one. In tests the best of six was clearly better than the best of two.
-- **The result does not depend on the processor.** The same measurements and settings give the same filters with one core or with many.
-- **More precise filter model.** Low filters at a high sample rate no longer lose digits to rounding.
+**Measurements with a miniDSP controlled over USB could lose the lowest bass.** Before every sweep the program selected the miniDSP preset again. This resets the device, its outputs stay silent for a few seconds, and the start of the sweep was lost. All subs then seemed to stop at the same frequency, for example at 28 Hz.
 
-While a run lasts, the task manager shows several Lime Align: these are copies of the program itself. They use no network and close when the run ends. If an antivirus blocks them, the program computes everything in one process, only slower.
+**If you measured with beta 14 or earlier and a miniDSP over USB, measure again**, then run the optimization again. Imported REW files are not affected.
 
-Projects from earlier versions open as before and keep their own number of restarts. To use the new default there, set *Restarts* to 6 on Optimization. A new run may give slightly different filters than beta 12.
+## What's new
+
+- The preset is selected only when it is not on already. After a write the program waits until the miniDSP plays again.
+- **A wake-up tone before every sweep.** It wakes the receiver and subs in auto standby. The program checks that the tone was heard from the start, and measures again if it was not. The length is set in *Hardware → Sweep*.
+- **A strict check of the timing chirp.** If the chirp was not heard, the measurement stops. Earlier a lost chirp could sometimes pass and give wrong delays.
+- **Fairer level matching at the main seat.** The subs are compared at every frequency from 20 to 80 Hz, and the typical difference is used. Earlier one strong room peak could decide, and a sub was turned down too much.
+- **Your own gains.** *Measurements → Sub level matching → My own values* sets the gain of every sub by hand.
+- **Advice** warns about old measurements where all subs drop off at the same low frequency.
+
+Projects from earlier versions open as before.
 
 ## Which file to download
 
 | File | For |
 |---|---|
-| `LimeAlign-1.0-beta14-Windows-Setup.exe` | Windows, installer, no administrator rights needed |
-| `LimeAlign-1.0-beta14-Windows-Portable.zip` | Windows, unzip and run `LimeAlign.exe` |
-| `limealign_1.0-beta14_amd64.deb` | Ubuntu 22.04 or newer |
-| `LimeAlign-1.0-beta14-Linux-x64.tar.gz` | Other 64-bit Linux, unpack and run `LimeAlign` |
+| `LimeAlign-1.0-beta15-Windows-Setup.exe` | Windows, installer, no administrator rights needed |
+| `LimeAlign-1.0-beta15-Windows-Portable.zip` | Windows, unzip and run `LimeAlign.exe` |
+| `limealign_1.0-beta15_amd64.deb` | Ubuntu 22.04 or newer |
+| `LimeAlign-1.0-beta15-Linux-x64.tar.gz` | Other 64-bit Linux, unpack and run `LimeAlign` |
 | `Qt-sources-….tar` | Source code of Qt and PySide6, required by their license. You do not need it to run the program |
 
 Beta: tested on Linux with a simulator. Save your DSP configuration first and start at low volume.

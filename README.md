@@ -69,6 +69,7 @@ The calculation is the same. Only the way the filters reach your equalizer chang
 ### Measurement
 
 - Built-in sweep measurement with a USB microphone such as a UMIK, with a timing reference so the delays are real.
+- A wake-up tone before every sweep. The program checks that the sub plays from the very start and that the timing chirp was really heard, and stops if not.
 - Two calibration files: 90° for the seats and 0° for close to the cone. The program picks the right one.
 - Imports REW measurements (text with phase, impulse as WAV) and `.frd`. Positions and subs are recognized from the file names.
 - Checks the files and warns about missing phase, smoothing, a missing timing reference or a cut tail.
@@ -143,7 +144,7 @@ Your room will give different numbers. Some things no filter can fix: a deep dip
 ## A typical session
 
 1. **Prepare.** Crossovers on the subs at maximum, room correction in the receiver off, volume set and not touched again. The program has a checklist.
-2. **Match the levels** of the subs.
+2. **Match the levels** of the subs. They are compared frequency by frequency, so one room peak does not decide. You can also type your own gains.
 3. **Measure** the side seats first and the main seat last. Leave the microphone there.
 4. **Run** the optimization and look at the prediction.
 5. **Upload**, or start **Feedback EQ** and let the program measure and correct.

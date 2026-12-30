@@ -49,31 +49,41 @@ def prep_list():
 class WriteDialog(W.QDialog):
     """After the automatic measurement: which set of gains to write to the preset."""
 
-    def __init__(self, panel, lv, var, can_shift, sweeps):
+    def __init__(self, panel, lv, var, can_shift, sweeps, now=False):
         super().__init__(panel.app); self.panel = panel; p = panel.p; pr = panel.app.cfg.hw["preset"]
-        self.setWindowTitle(B.APP); self.setObjectName("page"); self.setMinimumWidth(500); v = W.QVBoxLayout(self); v.setContentsMargins(20, 18, 20, 18); v.setSpacing(10)
-        v.addWidget(label(t(f"Записать gain в {H.place(panel.app)}?", f"Write the gains to {H.place(panel.app)}?"), "h"))
+        auto = H.auto_dsp(panel.app); self.var = var
+        self.setWindowTitle(B.APP); self.setObjectName("page"); self.setMinimumWidth(620); v = W.QVBoxLayout(self); v.setContentsMargins(20, 18, 20, 18); v.setSpacing(10)
+        v.addWidget(label(t(f"Записать gain в {H.place(panel.app)}?", f"Write the gains to {H.place(panel.app)}?") if auto else t("Уровни сабов", "Sub levels"), "h"))
         v.addWidget(label(t("Меняется только gain на выходах сабов. Программа запомнит его как свой «ноль»: при возврате фильтров он останется.",
                             "Only the sub output gains change. The program keeps them as its “zero”: they stay when filters are rolled back."), "muted", True))
         g = W.QGridLayout(); d = t(" дБ", " dB"); z = lambda x: f"{x:+.1f}{d}" if x else "0"
-        for c, x in enumerate((t("Саб", "Sub"), t("Уровень", "Level"), t("Убавить", "Cut"), t("Прибавить", "Boost"))):
+        for c, x in enumerate((t("Саб", "Sub"), t("Уровень", "Level"), t("Убавить", "Cut"), t("Прибавить", "Boost"), t("Свои", "My own"))):
             g.addWidget(label(x, "muted"), 0, c)
+        self.own = {}
         for r, s in enumerate(p.subs, 1):
             i = s["id"]
-            for c, x in enumerate((s["name"], f"{lv[i]:.1f}{d}", z(var["cut"][i]), z(var["boost"][i]))):
+            for c, x in enumerate((s["name"], f"{lv[i]:.1f}{d}" if i in lv else "—", z(var["cut"][i]) if var else "—", z(var["boost"][i]) if var else "—")):
                 g.addWidget(label(x), r, c)
+            e = self.own[i] = num(p.trim.get(i, 0.0) if now or not var else min(var["cut"][i], G.GAIN_MAX), -40, G.GAIN_MAX, 1, d, 0.5); e.valueChanged.connect(lambda _v: self.fresh()); g.addWidget(e, r, 4)
         v.addLayout(g); self.shift = check(t("Обновить замеры в проекте под новые уровни", "Update the project measurements to the new levels"), can_shift,
                                            tip=t("Отдельные замеры сабов точно пересчитаются по уровню. «Все вместе» выключатся, их стоит повторить.", "Separate sub measurements are recomputed exactly. Combined ones are excluded; repeat them."))
-        self.shift.setVisible(can_shift); v.addWidget(self.shift); over = max(var["boost"].values()) > G.GAIN_MAX
+        self.shift.setVisible(can_shift and auto); v.addWidget(self.shift); over = bool(var) and max(var["boost"].values()) > G.GAIN_MAX
         if over:
             w = label(t(f"«Прибавить» недоступно: программа пишет не больше +{G.GAIN_MAX:g} дБ.", f"“Boost” is unavailable: at most +{G.GAIN_MAX:g} dB is written."), wrap=True); w.setStyleSheet(f"color: {B.WARN};"); v.addWidget(w)
         self.btn = {}
         for k, n, st in (("cut", t("Убавить громкие", "Cut the loud"), "go"), ("boost", t("Прибавить тихие", "Boost the quiet"), None)):
-            b = self.btn[k] = button(n, lambda k=k: self.pick(k), st); b.setEnabled(panel.differs(var[k]) and not (k == "boost" and over))
-        v.addLayout(row(self.btn["cut"], self.btn["boost"], None, button(t("Не записывать", "Do not write"), self.reject)))
+            b = self.btn[k] = button(n, lambda k=k: self.pick(k), st); b.setEnabled(bool(var) and panel.differs(var[k]) and not (k == "boost" and over))
+        self.btn["own"] = button(t("Записать свои", "Write my own") if auto else t("Взять свои", "Use my own"), lambda: self.pick("own")); self.fresh()
+        v.addLayout(row(self.btn["cut"], self.btn["boost"], self.btn["own"], None, button(t("Не записывать", "Do not write"), self.reject)))
+
+    def mine(self):
+        return {i: round(e.value(), 1) + 0.0 for i, e in self.own.items()}
+
+    def fresh(self):
+        self.btn["own"].setEnabled(self.panel.differs(self.mine()))
 
     def pick(self, k):
-        self.accept(); self.panel.write(k, self.shift.isChecked())
+        self.accept(); self.panel.write(self.mine() if k == "own" else self.var[k], self.shift.isChecked())
 
 
 class LevelPanel(W.QWidget):
@@ -83,14 +93,14 @@ class LevelPanel(W.QWidget):
         super().__init__(); self.page = page; self.app = page.app; self.meas = {"near": {}, "mlp": {}}; self.sweeps = {}; self.mode_ = "near"; self.var = None
         v = W.QVBoxLayout(self); v.setContentsMargins(12, 10, 12, 12); v.setSpacing(8)
         self.mode = Segments([("near", t("Ближнее поле", "Near field")), ("mlp", t("Главное место", "Main seat"))], "mlp"); self.mode.changed.connect(lambda _k: self.refresh())
-        self.mode.setToolTip("<p>" + t("Вблизи микрофон в 2 см от центра диффузора: комната не мешает, сабы получают поровну работы. На главном месте сабы станут одинаково громкими для вас. Полоса 40–80 Гц.",
-                                       "Near field: microphone 2 cm from the cone center, the room is excluded and the subs share the work. At the main seat they become equally loud for you. Band 40–80 Hz.") + "</p>")
+        self.mode.setToolTip("<p>" + t("Вблизи микрофон в 2 см от центра диффузора: комната не мешает, сабы получают поровну работы. На главном месте сабы станут одинаково громкими для вас: они сравниваются на каждой частоте от 20 до 80 Гц, и один пик комнаты ничего не решает.",
+                                       "Near field: microphone 2 cm from the cone center, the room is excluded and the subs share the work. At the main seat they become equally loud for you: they are compared at every frequency from 20 to 80 Hz, so one room peak does not decide.") + "</p>")
         v.addWidget(self.mode); self.clear = check(t("Сначала очистить фильтры", "Clear the filters first"), True, tip=t("Выходы сабов в нейтраль: PEQ, задержка, инверсия, кроссовер с сабсоником, FIR, компрессор. Другие выходы не трогаются, вход — только если включён общий PEQ.",
                                                                                                                         "Sub outputs to neutral: PEQ, delay, invert, crossover with subsonic, FIR, compressor. Other outputs are untouched; the input only if the shared PEQ is on."))
         v.addWidget(self.clear); self.run = button(t("Замерить все сабы", "Measure all subs"), self.run_all, "go"); v.addWidget(self.run)
         self.g = W.QGridLayout(); self.g.setHorizontalSpacing(12); v.addLayout(self.g)
         self.ap = {k: button(n, lambda k=k: self.apply(k)) for k, n in (("cut", t("Убавить громкие", "Cut the loud")), ("boost", t("Прибавить тихие", "Boost the quiet")))}
-        v.addLayout(row(*self.ap.values())); self.note = label("", "muted", True); self.note.setMinimumHeight(50); self.note.setAlignment(Qt.AlignmentFlag.AlignTop); v.addWidget(self.note); v.addStretch(1)
+        v.addLayout(row(*self.ap.values())); self.own = button(t("Свои значения…", "My own values…"), self.ask_own, tip=t("Задать gain каждого саба самому.", "Set the gain of every sub yourself.")); v.addWidget(self.own); self.note = label("", "muted", True); self.note.setMinimumHeight(50); self.note.setAlignment(Qt.AlignmentFlag.AlignTop); v.addWidget(self.note); v.addStretch(1)
         self.app.job.statused.connect(lambda s, _x: self.busy_here() and self.note.setText(s))
 
     @property
@@ -103,6 +113,8 @@ class LevelPanel(W.QWidget):
     def levels(self):
         """Levels just measured; if there are none, from the project measurements. They are not mixed: their zero may differ."""
         own = {k: v for k, v in self.meas[self.mode.value].items() if self.p.sub(k)}
+        if own and self.mode.value == "mlp":
+            own = G.seat_levels(own)
         return own or G.from_project(self.p, self.mode.value)
 
     def differs(self, g):
@@ -129,6 +141,7 @@ class LevelPanel(W.QWidget):
                 self.g.addWidget(label(x), r, c + k)
         for k, b in self.ap.items():
             b.setEnabled(bool(var) and self.differs(var[k]) and not self.app.job.busy())
+        self.own.setEnabled(not self.app.job.busy())
         if not self.busy_here():
             self.say(var, near, on)
 
@@ -220,7 +233,7 @@ class LevelPanel(W.QWidget):
         if self.mode.value != self.mode_:
             self.mode.set(self.mode_)
         for sid, (f, Hh, _s, _r) in out.items():
-            x = G.level(f, Hh)
+            x = G.level(f, Hh) if self.mode_ == "near" else G.curve(f, Hh)
             if x is not None:
                 self.meas[self.mode_][sid] = x - base
         if out and self.mode_ == "mlp":
@@ -241,15 +254,21 @@ class LevelPanel(W.QWidget):
     def has_subs(self):
         return any(m.source and m.source.startswith("sub:") for m in self.p.measurements)
 
-    def ask_write(self):
+    def ask_own(self):
+        self.mode_ = self.mode.value; self.ask_write(True)
+
+    def ask_write(self, now=False):
         sw = self.own_sweeps(); lv = G.variants(self.p, self.levels(), self.mode.value)[0]
-        self.dialog = WriteDialog(self, lv, self.var, bool(sw) or self.has_subs(), bool(sw)); self.dialog.open()
+        self.dialog = WriteDialog(self, lv, self.var, bool(sw) or self.has_subs(), bool(sw), now); self.dialog.open()
 
     def apply(self, k):
         self.mode_ = self.mode.value
         if H.auto_dsp(self.app):
             return self.ask_write()
-        g = dict(self.var[k]); rows = "\n".join(f"{s['name']}: {g[s['id']]:+.1f} " + t("дБ", "dB") for s in self.p.subs)
+        self.by_hand(self.var[k])
+
+    def by_hand(self, g):
+        g = dict(g); rows = "\n".join(f"{s['name']}: {g[s['id']]:+.1f} " + t("дБ", "dB") for s in self.p.subs)
         b = W.QMessageBox(self.app); b.setWindowTitle(B.APP); b.setText(rows + t("\n\nГде вы это выставите?", "\n\nWhere will you set this?"))
         a1 = b.addButton(t("В gain эквалайзера", "In the equalizer gain"), W.QMessageBox.ButtonRole.YesRole); a2 = b.addButton(t("Ручками сабов", "With the subs' knobs"), W.QMessageBox.ButtonRole.NoRole)
         b.addButton(t("Отмена", "Cancel"), W.QMessageBox.ButtonRole.RejectRole); b.exec()
@@ -257,8 +276,10 @@ class LevelPanel(W.QWidget):
             self.commit(g, b.clickedButton() is a1, self.has_subs() and self.app.yes(t("Обновить замеры в проекте под новые уровни? Перемерять не нужно, это точный пересчёт. «Все вместе» стоит повторить.",
                                                                                        "Update the project measurements to the new levels? No need to measure again, this is exact. Repeat the combined ones.")))
 
-    def write(self, k, shift):
-        g = dict(self.var[k]); self._go(lambda: self._rig().set_gains(g) or True, lambda _r: self.commit(g, True, shift))
+    def write(self, g, shift):
+        if not H.auto_dsp(self.app):
+            return self.by_hand(g)
+        g = dict(g); self._go(lambda: self._rig().set_gains(g) or True, lambda _r: self.commit(g, True, shift))
 
     def commit(self, g, in_dsp, shift):
         p = self.p; sw = self.own_sweeps(); p.snapshot(t("Перед выравниванием уровней", "Before level matching"))

@@ -1,8 +1,9 @@
 """Bringing the subs to a common level.
 
-The level of a sub is its mean energy in a band (40–80 Hz by default: above the port tuning, below the crossover).
-In the near field the microphone hears only the cone and the room takes no part. At the same level close up
-a larger cone is louder from afar: the correction is 20·lg(diameter) (Keele). At the main seat all this is already included, but so is the room.
+In the near field the microphone hears only the cone and the room takes no part: the level is the mean energy at 40–80 Hz
+(above the port tuning, below the crossover). At the same level close up a larger cone is louder from afar: the correction is 20·lg(diameter) (Keele).
+At the main seat all this is already included, but so is the room. One room mode would decide the mean energy, and the sub that excites it more
+would be turned down everywhere. So there the subs are compared frequency by frequency at 20–80 Hz, and the typical (median) difference counts.
 
 The matching is stored in the project separately (project.trim, dB at the DSP output) and is added to the gain of the scenarios
 during upload and export: the run does not know about it, because the measurements were already made with it."""
@@ -13,6 +14,8 @@ import numpy as np
 from . import device, dsp
 
 BAND = (40.0, 80.0)
+SEAT = dsp.log_grid(20.0, 80.0, 48)      # frequencies for the comparison at the main seat
+FADE = 12.0             # a sub quieter than its usual level by more than this does not play here: too low for it, or a dip
 GAIN_MAX = 6.0          # the program does not write more than this to the miniDSP
 
 
@@ -23,6 +26,25 @@ def level(f, H, band=BAND):
         return None
     g = dsp.log_grid(a, b, 48)
     return float(10 * np.log10(np.mean(np.interp(g, f, np.abs(H) ** 2)) + 1e-30))
+
+
+def curve(f, H):
+    """Response on the SEAT grid, dB, smoothed a little; nan where there is no measurement."""
+    k = (SEAT >= f[0]) & (SEAT <= f[-1]); out = np.full(len(SEAT), np.nan)
+    if k.sum() >= 16:
+        out[k] = dsp.smooth_db(SEAT[k], np.interp(SEAT[k], f, np.abs(H)), 6)
+    return out
+
+
+def seat_levels(curves):
+    """sub -> curve() to sub -> level, dB. The differences between the levels are the typical differences between the curves."""
+    if not curves:
+        return {}
+    ids = list(curves); L = np.array([curves[i] for i in ids]); k = np.isfinite(L).all(0)
+    if k.sum() < 16:
+        return {}
+    good = k & (L >= np.median(L[:, k], 1)[:, None] - FADE).all(0); k = good if good.sum() >= 16 else k
+    L = L[:, k]; ref = L.mean(0); return {i: float(np.median(L[n] - ref) + np.median(ref)) for n, i in enumerate(ids)}
 
 
 def base_of(p, m, sid):
@@ -37,10 +59,11 @@ def from_project(p, mode, band=BAND):
         sid = s["id"]
         m = (p.find(p.mlp_id(), f"sub:{sid}") if mode == "mlp" else
              next((x for x in p.measurements if x.source == f"nf_cone:{sid}" and not x.excluded), None))
-        lv = level(m.freq, m.H, band) if m is not None else None
-        if lv is not None:
-            out[sid] = lv - base_of(p, m, sid)
-    return out
+        if m is not None:
+            lv = level(m.freq, m.H, band) if mode != "mlp" else curve(m.freq, m.H)
+            if lv is not None:
+                out[sid] = lv - base_of(p, m, sid)
+    return seat_levels(out) if mode == "mlp" else out
 
 
 def variants(p, levels, mode):

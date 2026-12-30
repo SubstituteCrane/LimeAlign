@@ -17,6 +17,7 @@ minidsp-rs documentation: https://minidsp-rs.pages.dev/cli (a link for you; the 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,8 @@ from .export import biquads, minidsp_text
 from .optimizer import common_of, fold, sub_filter
 
 PEQ_SLOTS = 10       # PEQ slots per output of a 2x4 HD
+SETTLE = 6.0         # after a reset of the DSP its outputs were silent for about 4 s on a real 2x4 HD
+_ready = {"at": 0.0}  # shared by all objects: a write in one window, a measurement in another
 XOVER_SLOTS = 4      # biquads in a crossover group
 FS_DEVICE = 96000    # 2x4 HD; for other devices the rate is set in the settings
 FS_LIST = (44100, 48000, 88200, 96000, 176400, 192000)
@@ -176,6 +179,26 @@ class MiniDSPCli:
             a += ["--device-index", str(int(self.device_index))]
         return a + extra
 
+    active = None                # the preset this object has seen or set
+
+    def is_on(self, preset):
+        """Is this preset already on? Selecting a preset resets the DSP: its outputs stay silent for a few seconds, even if the preset is the same."""
+        if self.active is None:
+            try:
+                m = re.search(r"preset\D{0,10}(\d)", self.status(), re.I); self.active = int(m.group(1)) + 1 if m else None
+            except MiniDSPError:
+                return False         # the command itself will report the failure
+        return self.active == int(preset)
+
+    def wait_left(self):
+        """Seconds until the outputs can be trusted to play after the last reset."""
+        return max(0.0, _ready["at"] - time.monotonic())
+
+    def _sent(self, lines):
+        k = [int(x.split()[1]) + 1 for x in lines if x.startswith("config ")]
+        if k:
+            self.active = k[-1]; _ready["at"] = time.monotonic() + SETTLE
+
     def _run(self, extra, attempts=2):
         """Runs minidsp-rs. A USB failure (for example "hidapi error: WriteFile") can be a one-off,
         so the command is silently repeated after a second. Repeating a whole batch of commands
@@ -211,7 +234,7 @@ class MiniDSPCli:
             path = os.path.join(d, "commands.txt")
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write("\n".join(lines) + "\n")
-            return self._run(["-f", path])
+            out = self._run(["-f", path]); self._sent(lines); return out
 
     def upload(self, preset, items, write_subsonic=True, mute_others=None, routing=None, shared=None):
         with tempfile.TemporaryDirectory(prefix="limealign_") as d:
@@ -219,7 +242,7 @@ class MiniDSPCli:
             path = os.path.join(d, "commands.txt")
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write("\n".join(lines) + "\n")
-            self._run(["-f", path])
+            self._run(["-f", path]); self._sent(lines)
         return lines
 
     def clear(self, preset, gains, shared=None):
@@ -227,10 +250,10 @@ class MiniDSPCli:
 
     def gains(self, preset, gains):
         """Only the gain at the outputs, the rest is not touched."""
-        return self.run_batch([f"config {int(preset) - 1}"] + [f"output {int(o)} gain -- {_gain(g)}" for o, g in gains.items()])
+        return self.run_batch(([] if self.is_on(preset) else [f"config {int(preset) - 1}"]) + [f"output {int(o)} gain -- {_gain(g)}" for o, g in gains.items()])
 
     def mute(self, preset, outputs_on, outputs_off):
-        lines = [f"config {int(preset) - 1}"]
+        lines = [] if self.is_on(preset) else [f"config {int(preset) - 1}"]
         lines += [f"output {int(o)} mute on" for o in outputs_on]
         lines += [f"output {int(o)} mute off" for o in outputs_off]
         return self.run_batch(lines)

@@ -52,11 +52,12 @@ def _levels(p):
             return out
         q = next(s["name"] for s in p.subs if var["boost"][s["id"]] == d)
         where = t2("на главном месте", "at the main seat") if mode == "mlp" else t2("в ближнем поле", "in the near field")
+        band = "20–80" if mode == "mlp" else "40–80"
         out.append(_item("warn" if d >= 6 else "info", t2(f"«{q}» тише на {d:.0f} дБ", f"“{q}” is {d:.0f} dB quieter"),
-                         t2(f"Это {where}, в полосе 40–80 Гц. Приведите сабы к общему уровню до расчёта: иначе фильтры уйдут на разницу "
+                         t2(f"Это {where}, в полосе {band} Гц. Приведите сабы к общему уровню до расчёта: иначе фильтры уйдут на разницу "
                             "громкости, а тихий саб почти не поможет сгладить провалы. Если сабы разные, начните с ближнего поля и "
                             "варианта «Убавить».",
-                            f"This is {where}, in 40–80 Hz. Match the sub levels before the run: otherwise filters are spent on the loudness "
+                            f"This is {where}, in {band} Hz. Match the sub levels before the run: otherwise filters are spent on the loudness "
                             "difference and the quiet sub hardly helps to fill the dips. If the subs differ, start with near field and “Cut”."),
                          **_open_levels()))
         break
@@ -87,6 +88,34 @@ def _after(p, s, scn, cons, mp, mlp):
                          t2("Фильтры здесь помогают мало, перестановка сабов обычно даёт больше. Замерьте саб на нескольких возможных местах, и программа сравнит сочетания.", "Filters help little here; moving the subs usually gives more. Measure a sub at several possible places and the program compares the combinations."),
                          label=t2("Подобрать места", "Find the places"), go="places"))
     return out
+
+
+def cliff(m):
+    """Frequency below which nothing plays at all: everything under it is at least 14 dB quieter than the half octave above it. None: there is no such edge.
+    A dip of the room does not count, because the sub is heard again below it."""
+    f = dsp.log_grid(max(float(m.freq[0]), 10.0), 60.0, 48)
+    if len(f) < 60 or f[0] > 25 or m.freq[-1] < 60:
+        return None
+    L = dsp.smooth_db(f, np.interp(f, m.freq, np.abs(m.H))); best = (14.0, None)
+    for i in range(12, len(f) - 30):
+        top = np.median(L[i + 6:i + 30]); d = top - L[:i - 5].max()          # an eighth of an octave on both sides is left for the edge itself
+        if d > best[0]:
+            best = (float(d), float(f[np.argmax(L > top - 6)]))
+    return best[1]
+
+
+def _cut_start(p, mp):
+    """Different subs that begin at the same frequency: the start of the sweep was not played."""
+    got = {}
+    for (pid, sid), m in mp.items():
+        if m.meta.get("origin") == "builtin" and not m.meta.get("lead_s"):
+            got.setdefault(pid, []).append(cliff(m))
+    for pid, c in got.items():
+        if len(c) > 1 and None not in c and max(c) < min(c) * 1.15:
+            return [_item("warn", t2(f"Похоже, пропало начало свипа: всё ниже {min(c):.0f} Гц", f"The start of the sweep seems lost: everything below {min(c):.0f} Hz"),
+                          t2("Все сабы обрываются на одной и той же частоте, так не бывает. Скорее всего, звук включился позже свипа. Повторите замеры: теперь программа сначала будит сабы тоном и проверяет, что он слышен.",
+                             "All subs drop off at the very same frequency, which does not happen. Most likely the sound came on after the sweep had started. Measure again: the program now wakes the subs with a tone first and checks that it is heard."))]
+    return []
 
 
 def _seats(p):
@@ -122,6 +151,7 @@ def advise(p) -> list[dict]:
         out.append(_item("warn", "Замеры слишком тихие",
                          f"Наименьший запас над шумом — {v:.0f} дБ ({pn}, {sn}). Прибавьте громкость ресивера, чтобы было хотя бы "
                          "30 дБ, и повторите: иначе программа подстраивается под шум."))
+    out += _cut_start(p, mp)
     if len(pids) == 1:
         out.append(_item("info", "Замерена только одна точка",
                          "Разброс между местами (STSV) по одной точке не считается. Добавьте хотя бы ещё одну рядом с главным местом."))

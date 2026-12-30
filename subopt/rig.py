@@ -6,6 +6,7 @@ If a miniDSP is not connected through minidsp-rs, everything that has to be done
 from __future__ import annotations
 
 import os
+import time
 
 import numpy as np
 
@@ -165,7 +166,7 @@ class Rig:
         st = replace(self.st, f1=20.0, f2=min(20000.0, 0.45 * self.st.fs), level_dbfs=self.st.level_dbfs - drop_db)
         plan = M.build_plan(st, self.n_out, [(ch, "spk")], self.ref_channel)
         self.status(t2("Замер: ", "Measuring: ") + name, plan.total / st.fs + 1.5)
-        rec = self.card.playrec(plan.stimulus(), st.fs)
+        rec = self._play(plan.stimulus(), st.fs)
         self.status("Расчёт отклика", 0.0); r = M.analyze(rec, plan, st, self.cal); self.last = r
         for n in r.notes:
             self.log("· " + n)
@@ -193,14 +194,36 @@ class Rig:
         return True
 
     # ---- measurements
+    def _play(self, stim, fs, **k):
+        """Play and record, but not before the DSP is back after a reset."""
+        left = getattr(self.dsp, "wait_left", lambda: 0.0)
+        if left() > 0:
+            self.status(t2("Ждём, пока miniDSP заиграет после записи", "Waiting for the miniDSP to play again after a write"), left())
+            while left() > 0:
+                ev = getattr(self.card, "_abort", None)
+                if ev is not None and ev.is_set():
+                    raise RigError("остановлено пользователем")
+                time.sleep(0.05)
+        return self.card.playrec(stim, fs, **k)
+
     def measure(self, pid, label):
         plan = M.build_plan(self.st, self.n_out, [(self.sub_channel, str(label))], self.ref_channel)
         who = "все вместе" if label == "sum" else (self.p.sub(label)["name"] if self.p.sub(label) else str(label))
         pos = self.p.pos(pid)
         self.status(f"Замер: {who}" + (f", точка {pos['name']}" if pos else ""), plan.total / self.st.fs + 1.5)
-        rec = self.card.playrec(plan.stimulus(), self.st.fs)
-        self.status("Расчёт отклика", 0.0)
-        r = M.analyze(rec, plan, self.st, self.cal)
+        for k in range(2):
+            rec = self._play(plan.stimulus(), self.st.fs)
+            self.status("Расчёт отклика", 0.0)
+            r = M.analyze(rec, plan, self.st, self.cal)
+            if r.late_s is None or r.late_s < np.inf:
+                break
+            if k == 0:                      # now the path is awake
+                self.log(t2("Начальный тон не прозвучал: саб, miniDSP или ресивер проснулись позже. Повторяю замер.", "The wake-up tone was not heard: the sub, the miniDSP or the receiver woke up later. Measuring again."))
+            else:
+                raise RigError(t2("начальный тон опять не прозвучал, начало свипа могло пропасть. Включите сабы постоянно (не Auto) и увеличьте «Тон перед замером» в «Оборудовании»", "the wake-up tone was not heard again, so the start of the sweep may be missing. Switch the subs to On instead of Auto and make “Tone before measuring” on Hardware longer"))
+        if r.late_s:
+            if r.late_s > 0.7:
+                self.log(t2(f"· звук появился через {r.late_s:.1f} с после начала тона; свип не пострадал", f"· the sound came {r.late_s:.1f} s after the tone started; the sweep is not affected"))
         self.last = r
         if label != "sum":
             r.harm = self._harmonics(rec, plan, str(label), r)
@@ -232,7 +255,7 @@ class Rig:
         x[:k] *= 0.5 - 0.5 * np.cos(np.pi * np.arange(k) / k); x[-k:] *= 0.5 + 0.5 * np.cos(np.pi * np.arange(k) / k)
         stim = np.zeros((n, self.n_out), np.float32); stim[:, self.sub_channel] = x
         self.status(f"Тон {f:.0f} Гц", seconds + 2.0)
-        rec = np.asarray(self.card.playrec(stim, fs, extra_s=0.5), float)
+        rec = np.asarray(self._play(stim, fs, extra_s=0.5), float)
         if np.max(np.abs(rec)) > 0.985:
             raise RigError("перегруз входа: убавьте уровень")
         a = int(0.75 * fs); r = HM.tone(rec[a:a + int((seconds - 0.4) * fs)], fs, f)
@@ -244,7 +267,7 @@ class Rig:
     def measure_noise(self):
         n = int(max(1.0, self.st.noise_s) * self.st.fs)
         self.status("Замер фонового шума", n / self.st.fs + 1.5)
-        rec = self.card.playrec(np.zeros((n, self.n_out), np.float32), self.st.fs, extra_s=0.5)
+        rec = self._play(np.zeros((n, self.n_out), np.float32), self.st.fs, extra_s=0.5)
         fo, H = M.noise_spectrum(np.asarray(rec)[int(0.2 * self.st.fs):], self.st, self.cal)
         return fo, H * 10 ** (self.spl / 20)
 
@@ -272,7 +295,7 @@ class Rig:
         pre = int(0.5 * st.fs)
         stim = np.zeros((len(x) + pre, self.n_out), np.float32)
         stim[pre:, self.sub_channel] = x
-        rec = np.asarray(self.card.playrec(stim, st.fs), float)
+        rec = np.asarray(self._play(stim, st.fs), float)
         sig = rec[pre + int(0.3 * st.fs): pre + len(x)]
         nz = rec[:int(0.4 * st.fs)]
         peak = 20 * np.log10(np.max(np.abs(rec)) + 1e-12)
