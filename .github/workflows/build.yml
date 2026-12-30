@@ -1,6 +1,6 @@
 # Builds Lime Align for Windows and Ubuntu and prepares the release.
 #   Actions -> Build -> Run workflow: builds, tests, and puts the files into a draft release
-#   pushing a tag like v1.0-beta16, or changing this file, does the same
+#   pushing a tag like v1.0-beta17, or changing this file, does the same
 # The files are also kept in the run itself, under Artifacts.
 name: Build
 on:
