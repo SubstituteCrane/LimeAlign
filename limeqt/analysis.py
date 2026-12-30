@@ -273,35 +273,56 @@ class AnalysisPage(DockPage):
     def harm_subs(self):
         w = self.what.currentIndex(); return self.p.subs if w <= 0 else [self.p.subs[w - 1]]
 
+    @staticmethod
+    def cut(f, L, nz):
+        """Without the lowest frequencies, where the sub does not really play."""
+        i = HM.plays(f, L[1]); return f[i:], {k: v[i:] for k, v in L.items()}, {k: v[i:] for k, v in nz.items()}
+
+    @staticmethod
+    def wider(m):
+        """The same marks with one more point on both sides: parts of one curve meet without a gap."""
+        p = np.concatenate([[False], m, [False]]); return m | p[:-2] | p[2:]
+
+    def quiet(self, got):
+        """Warning when room noise hides most of the harmonics. got: [(level of the tone, limit in %, share of frequencies where something is heard)]."""
+        x = [g for g in got if g[2] < 0.5]
+        if not x:
+            return ""
+        lv, lim = min(g[0] for g in x), max(g[1] for g in x)
+        return f"<p style='color:{B.WARN}'>" + t(f"Слишком тихо, чтобы увидеть всё: тон около {lv:.0f} дБ, и шум комнаты прячет искажения слабее примерно {lim:.1g} %. Для честной картины прибавьте громкость до обычной или мерьте у диффузора.", f"Too quiet to see everything: the tone is about {lv:.0f} dB, and room noise hides distortion below about {lim:.1g} %. For a fair picture turn the volume up to your usual level or measure at the cone.") + "</p>"
+
     def harm_of(self, sid):
         """The latest built-in sweep of this sub: at the cone (if ticked) or at the position."""
         for m in reversed(self.p.measurements):
             if m.meta.get("harm") and m.source == (f"nf_cone:{sid}" if self.near.isChecked() else f"sub:{sid}") and (self.near.isChecked() or m.pos == self.pid()):
-                h = m.meta["harm"]; f8 = lambda a: np.array([np.nan if v is None else v for v in a], float); return np.array(h["f"], float), {int(k): f8(v) for k, v in h["L"].items()}, f8(h["noise"])
+                return self.cut(*HM.load(m.meta["harm"]))
         return None
 
     def sweeps_of(self, sid):
         """Built-in sweeps of the sub, newest first: [(caption, sweep level, f, L, noise)]."""
-        out = []; f8 = lambda a: np.array([np.nan if v is None else v for v in a], float)
+        out = []
         for m in reversed(self.p.measurements):
             if m.meta.get("harm") and m.source == (f"nf_cone:{sid}" if self.near.isChecked() else f"sub:{sid}") and (self.near.isChecked() or m.pos == self.pid()):
-                h = m.meta["harm"]; out.append((f"{m.meta.get('sweep_dbfs', 0):.0f} dBFS, {m.meta.get('time', '')}", m.meta.get("sweep_dbfs", 0), np.array(h["f"], float), {int(k): f8(v) for k, v in h["L"].items()}, f8(h["noise"])))
+                out.append((f"{m.meta.get('sweep_dbfs', 0):.0f} dBFS, {m.meta.get('time', '')}", m.meta.get("sweep_dbfs", 0), *self.cut(*HM.load(m.meta["harm"]))))
         return out[:4] if self.allsw.isChecked() else out[:1]
 
     def draw_thd(self):
         """Total distortion over all frequencies at once."""
-        ch = self.holder(t("THD по частоте, гармоники со 2-й по 5-ю", "THD over frequency, harmonics 2 to 5"), "%", "%", 2); f0 = self.tf.value(); top = 1.0; low = 100.0; ends = [10.0, 200.0]; got = False; rows = []; hz = t("Гц", "Hz"); d = t("дБ", "dB"); self.cols([t("Саб", "Sub"), t("Свип", "Sweep"), t("Частота", "Frequency"), t("Уровень тона", "Tone level"), "THD", t("Больше всего", "Highest"), t("Выше 10 %", "Above 10 %")]); ax = ch.getPlotItem().getAxis("left")
+        ch = self.holder(t("THD по частоте, гармоники со 2-й по 5-ю", "THD over frequency, harmonics 2 to 5"), "%", "%", 2); f0 = self.tf.value(); top = 1.0; low = 100.0; ends = [1e4, 0.0]; got = False; loud = []; rows = []; hz = t("Гц", "Hz"); d = t("дБ", "dB"); self.cols([t("Саб", "Sub"), t("Свип", "Sweep"), t("Частота", "Frequency"), t("Уровень тона", "Tone level"), "THD", t("Больше всего", "Highest"), t("Выше 10 %", "Above 10 %")]); ax = ch.getPlotItem().getAxis("left")
         for s in self.harm_subs():
             c = B.CURVES[self.p.subs.index(s) % 8]
             for k, (n, _lv, f, L, nz) in enumerate(self.sweeps_of(s["id"])):
-                got = True; H_ = {i: v for i, v in L.items() if i > 1}; clean = np.any([np.nan_to_num(v, nan=-300) > nz + 6 for v in H_.values()], 0); lim = 100 * np.sqrt(len(H_)) * 10 ** ((nz - L[1]) / 20); y = np.where(clean, HM.thd(L, nz), lim); ok = np.isfinite(y) & (y > 0); f, y, clean, T = f[ok], y[ok], clean[ok], L[1][ok]
+                got = True; y, clean = HM.total(L, nz); ok = np.isfinite(y) & (y > 0); f, y, clean, T = f[ok], y[ok], clean[ok], L[1][ok]
                 if not len(f):
                     continue
-                nm = s["name"] + (f" · {n}" if self.allsw.isChecked() else ""); ends = [f[0], f[-1]]; z = np.log10(y); ch.curve(f, np.where(clean, z, np.nan), nm, c, (2.6, 1.8, 1.4, 1.2)[k], k > 0, 1.0 if k == 0 else 0.75); ch.curve(f, np.where(clean, np.nan, z), nm + t(" · не выше", " · at most"), c, 1.4, k > 0, 0.3); top, low = max(top, y.max()), min(low, y.min()); i = int(np.argmax(np.where(clean, y, 0))); over = f[clean & (y > 10)]
-                rows.append([s["name"], n, f"{f0:g} {hz}", f"{np.interp(f0, f, T):.0f} {d}", ("" if clean[int(np.argmin(np.abs(f - f0)))] else "< ") + f"{np.interp(f0, f, y):.1f} %", f"{y[i]:.1f} %, {f[i]:.0f} {hz}" if clean.any() else NONE, f"{over.min():.0f}–{over.max():.0f} {hz}" if len(over) else NONE])
+                if k == 0:
+                    loud.append((float(np.median(T)), float(np.median(100 * np.sqrt(sum(10 ** (nz[q][ok] / 10) for q in nz if q > 1) / 10 ** (T / 10)))), float(clean.mean())))
+                nm = s["name"] + (f" · {n}" if self.allsw.isChecked() else ""); ends = [min(ends[0], f[0]), max(ends[1], f[-1])]; z = np.log10(y); pale = self.wider(~clean) if clean.any() else ~clean
+                ch.curve(f, np.where(clean, z, np.nan), nm, c, (2.6, 1.8, 1.4, 1.2)[k], k > 0, 1.0 if k == 0 else 0.75); ch.curve(f, np.where(pale, z, np.nan), nm + t(" · не выше", " · at most"), c, 1.4, k > 0, 0.35); top, low = max(top, y.max()), min(low, y.min()); i = int(np.argmax(np.where(clean, y, 0))); over = f[clean & (y > 10)]; at = int(np.argmin(np.abs(f - f0))); has = f[0] * 0.97 <= f0 <= f[-1] * 1.03
+                rows.append([s["name"], n, f"{f0:g} {hz}", f"{np.interp(f0, f, T):.0f} {d}" if has else NONE, (("" if clean[at] else "< ") + f"{y[at]:.2g} %") if has else NONE, f"{y[i]:.2g} %, {f[i]:.0f} {hz}" if clean.any() else NONE, f"{over.min():.0f}–{over.max():.0f} {hz}" if len(over) else NONE])
         for v in (3, 10):
             ch.addItem(pg.InfiniteLine(math.log10(v), angle=0, pen=pg.mkPen(B.WARN if v == 3 else B.BAD, width=1, style=Qt.PenStyle.DashLine)))
-        ax.setTicks([[(math.log10(v), f"{v:g}") for v in (0.1, 0.3, 1, 3, 10, 30, 100)]]); ch.view(ends[0], ends[1], math.log10(max(0.05, min(1.0, low * 0.7))), math.log10(max(20, min(150, top * 1.4)))); hold = ch.lines
+        ax.setTicks([[(math.log10(v), f"{v:g}") for v in (0.1, 0.3, 1, 3, 10, 30, 100)]]); ends = ends if ends[1] > 0 else [10.0, 200.0]; ch.view(ends[0], ends[1], math.log10(max(0.05, min(1.0, low * 0.7))), math.log10(max(20, min(150, top * 1.4)))); hold = ch.lines
         ln = pg.InfiniteLine(math.log10(f0), angle=90, movable=True, pen=pg.mkPen(B.ACC, width=1.6), hoverPen=pg.mkPen(B.ACC, width=3)); ln.sigPositionChangeFinished.connect(lambda x: QtCore.QTimer.singleShot(0, lambda v=10 ** x.value(): self.tf.setValue(round(v, 1)))); ch.addItem(ln); B.Grip(ch, ln, done=lambda x=ln: x.sigPositionChangeFinished.emit(x))
 
         def rd(f, _y):
@@ -312,25 +333,26 @@ class AnalysisPage(DockPage):
                     out.append(f"{B.mark(col, ch.dashed.get((n, col)))} {n} &nbsp;<b>{10 ** v:.2g}</b> %")
             return out
         ch.reader = rd; fill(self.tab, rows)
-        self.info.setText(f"<p style='color:{B.MUTED}'>" + ("" if got else t("Нужен встроенный замер саба: в файлах REW гармоник нет. ", "A built-in sub measurement is needed: REW files have no harmonics. ")) + t("Линии — ориентиры 3 % и 10 %. Бледная кривая: гармоники утонули в шуме, настоящее значение не выше неё. Сам шум в THD не входит. Честнее всего мерить у диффузора: на месте слушателя комната усиливает одни гармоники и гасит другие. Чтобы сравнить громкости, повторите свип с другим уровнем и включите «Прежние свипы тоже».", "The lines mark 3 % and 10 %. A pale curve means the harmonics are buried in noise and the real value is no higher. Noise itself is not part of THD. Measuring at the cone is fairest: at the seat the room boosts some harmonics and cancels others. To compare levels, repeat the sweep at another level and turn on “Earlier sweeps too”.") + "</p>")
+        self.info.setText(self.quiet(loud) + f"<p style='color:{B.MUTED}'>" + ("" if got else t("Нужен встроенный замер саба: в файлах REW гармоник нет. ", "A built-in sub measurement is needed: REW files have no harmonics. ")) + t("Линии — ориентиры 3 % и 10 %. Бледная кривая: гармоники утонули в шуме, настоящее значение не выше неё. Сам шум в THD не входит. Честнее всего мерить у диффузора: на месте слушателя комната усиливает одни гармоники и гасит другие. Чтобы сравнить громкости, повторите свип с другим уровнем и включите «Прежние свипы тоже».", "The lines mark 3 % and 10 %. A pale curve means the harmonics are buried in noise and the real value is no higher. Noise itself is not part of THD. Measuring at the cone is fairest: at the seat the room boosts some harmonics and cancels others. To compare levels, repeat the sweep at another level and turn on “Earlier sweeps too”.") + "</p>")
 
     def draw_harm(self):
-        subs = self.harm_subs(); u = self.unit.value; f0 = self.tf.value(); COL = (B.MAIN, "", B.CURVES[1], B.CURVES[4], B.CURVES[3], B.CURVES[6]); COL = {1: B.MAIN, 2: B.CURVES[1], 3: B.CURVES[4], 4: B.CURVES[3], 5: B.CURVES[6]}; rows = []; got = False; chs = []; d = t("дБ", "dB")
+        subs = self.harm_subs(); u = self.unit.value; f0 = self.tf.value(); COL = (B.MAIN, "", B.CURVES[1], B.CURVES[4], B.CURVES[3], B.CURVES[6]); COL = {1: B.MAIN, 2: B.CURVES[1], 3: B.CURVES[4], 4: B.CURVES[3], 5: B.CURVES[6]}; rows = []; got = False; chs = []; loud = []; span = []; d = t("дБ", "dB")
         fm = lambda v, top: "—" if not np.isfinite(v) else f"{HM.percent(v - top):.2g} %" if u == "pc" else f"{v:.0f} {d}" if u == "spl" else f"{v - top:+.0f} {d}"
         self.cols([t("Саб", "Sub"), t("Откуда", "From"), t("Частота", "Frequency"), t("Основной тон", "Fundamental")] + [f"H{k}" for k in (2, 3, 4, 5)] + ["THD"])
         for s in subs:
             h = self.harm_of(s["id"]); w = W.QWidget(); l1 = W.QVBoxLayout(w); l1.setContentsMargins(0, 0, 0, 0); l1.addWidget(label(s["name"], "h")); self.g.addWidget(w, 1); sp = W.QSplitter(Qt.Orientation.Vertical); sp.setHandleWidth(4); l1.addWidget(sp, 1)
             if h:
                 got = True; f, L, nz = h; ch = Chart({"db": t("относительно тона, дБ", "relative to the tone, dB"), "pc": "%", "spl": t("дБ", "dB")}[u], "%" if u == "pc" else d, 2 if u == "pc" else 1); sp.addWidget(ch); chs.append(ch); ys = []; top = L[1]
+                rel = lambda v: HM.percent(v - top) if u == "pc" else v if u == "spl" else v - top; floor = rel(np.mean([nz[k] for k in (2, 3, 4, 5)], 0)); y2, some = HM.total(L, nz)
                 for k in (1, 2, 3, 4, 5) if u == "spl" else (2, 3, 4, 5):
-                    y = np.where((L[k] > nz + 6) | (k == 1), L[k], np.nan); y = HM.percent(y - top) if u == "pc" else y if u == "spl" else y - top; ch.curve(f, y, f"H{k}" if k > 1 else t("Тон", "Tone"), COL[k], 2.4 if k < 4 else 1.4); ys.append(y[np.isfinite(y)])
-                if u != "pc":
-                    ch.curve(f, nz if u == "spl" else nz - top, t("Шум", "Noise"), B.MUTED, 1.0, True)
+                    m = HM.heard(L[k], nz[k]) if k > 1 else np.ones(len(f), bool); y = rel(np.where(m, L[k], np.fmax(L[k], nz[k]))); y = np.where(self.wider(m) if m.any() else m, y, np.nan); ch.curve(f, y, f"H{k}" if k > 1 else t("Тон", "Tone"), COL[k], 2.4 if k < 4 else 1.4); ys.append(y[np.isfinite(y)])
+                ch.band(f, np.full(len(f), 0.0 if u == "pc" else floor.min() - 80), floor, B.MUTED); ch.curve(f, floor, t("Шум", "Noise"), B.MUTED, 1.0, True); ys.append(floor)
+                loud.append((float(np.median(top)), float(np.median(HM.percent(10 * np.log10(sum(10 ** (nz[k] / 10) for k in (2, 3, 4, 5))) - top))), float(some.mean())))
                 ln = pg.InfiniteLine(math.log10(f0), angle=90, movable=True, pen=pg.mkPen(B.ACC, width=1.6), hoverPen=pg.mkPen(B.ACC, width=3)); ln.sigPositionChangeFinished.connect(lambda x: QtCore.QTimer.singleShot(0, lambda v=10 ** x.value(): self.tf.setValue(round(v, 1)))); ch.addItem(ln); B.Grip(ch, ln, done=lambda x=ln: x.sigPositionChangeFinished.emit(x))
-                y = np.concatenate(ys) if any(len(x) for x in ys) else np.zeros(1); hi = y.max(); ch.view(f[0], f[-1], 0 if u == "pc" else max(np.nanpercentile(y, 1) - 6, hi - 70), min(hi * 1.1, 40) if u == "pc" else hi + 5)
-                at = {k: float(np.interp(f0, f, L[k])) for k in L}; n0 = float(np.interp(f0, f, nz))
-                if f[0] <= f0 <= f[-1]:
-                    th = HM.thd({k: np.array([v]) for k, v in at.items()}, np.array([n0]))[0]; rows.append([s["name"], t("свип", "sweep"), f"{f0:g} " + t("Гц", "Hz"), f"{at[1]:.0f} {d}"] + [fm(at[k], at[1]) if at[k] > n0 + 6 else t("в шуме", "in noise") for k in (2, 3, 4, 5)] + [f"{th:.1f} %"])
+                y = np.concatenate(ys); hi = y.max(); span.append((f[0], f[-1], 0 if u == "pc" else max(np.nanpercentile(floor, 5) - 6, hi - 70), min(hi * 1.1, 40) if u == "pc" else hi + 5))
+                i = int(np.argmin(np.abs(f - f0))); under = lambda k: "< " + fm(max(nz[k][i] + HM.MARGIN, top[i] - 80), top[i])
+                if f[0] * 0.97 <= f0 <= f[-1] * 1.03:
+                    rows.append([s["name"], t("свип", "sweep"), f"{f0:g} " + t("Гц", "Hz"), f"{top[i]:.0f} {d}"] + [fm(L[k][i], top[i]) if HM.heard(L[k], nz[k])[i] else under(k) for k in (2, 3, 4, 5)] + [("" if some[i] else "< ") + f"{y2[i]:.2g} %"])
             r = self.tones.get(s["id"])
             if r:
                 got = True; ch = Chart(d, d); sp.addWidget(ch); f, y = r["f"], r["L"]; q = (f >= 10) & (f <= min(1000, 9 * r["f0"])); ch.curve(f[q], y[q], t("Спектр тона", "Tone spectrum"), B.ACC, 1.4); top = r["peaks"][1]
@@ -342,9 +364,11 @@ class AnalysisPage(DockPage):
             if not h and not r:
                 l1.addWidget(label(t("Для этого саба ещё нет встроенного замера", "No built-in measurement of this sub yet"), "muted"), 1, Qt.AlignmentFlag.AlignCenter)
         self.link(chs); fill(self.tab, rows)
+        for c in chs:                            # one scale for all, wide enough for every sub: the charts can be compared by eye
+            a = np.array(span); c.view(a[:, 0].min(), a[:, 1].max(), a[:, 2].min(), a[:, 3].max())
         for c in chs:                            # the verticals are shared, but the scale and the frequency line are separate for each
             c.links = [x for x in chs if x is not c]
-        self.info.setText(f"<p style='color:{B.MUTED}'>" + (t("Линию частоты можно тянуть. ", "The frequency line can be dragged. ") if got else t("Гармоники берутся из встроенных замеров: сделайте замер саба на странице «Микрофон» или сыграйте тон. В файлах REW их нет. ", "Harmonics come from built-in measurements: measure a sub on the Microphone page or play a tone. REW files do not contain them. "))
+        self.info.setText(self.quiet(loud) + f"<p style='color:{B.MUTED}'>" + (t("Серая область — шум комнаты: искажения под ней не видны. ", "The grey area is room noise: distortion below it cannot be seen. ") if loud else "") + (t("Линию частоты можно тянуть. ", "The frequency line can be dragged. ") if got else t("Гармоники берутся из встроенных замеров: сделайте замер саба на странице «Микрофон» или сыграйте тон. В файлах REW их нет. ", "Harmonics come from built-in measurements: measure a sub on the Microphone page or play a tone. REW files do not contain them. "))
                           + t("Ориентир: −20 дБ — это 10 %, −30 дБ — около 3 %. На самом низу 10 % часто не слышно, а третья гармоника и выше выдают саб сильнее второй. На месте слушателя комната усиливает одни гармоники и гасит другие, поэтому честнее мерить у диффузора. Уровень меняет всё: сравнивайте при одинаковом.",
                               "A guide: −20 dB is 10 %, −30 dB about 3 %. At the very bottom 10 % is often inaudible, while the third harmonic and above give the sub away more than the second. At the seat the room boosts some harmonics and cancels others, so measuring at the cone is fairer. Level changes everything: compare at the same one.") + "</p>")
 

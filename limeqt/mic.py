@@ -23,7 +23,7 @@ class MicPage(DockPage):
                         button(t("Замер шума", "Measure noise"), self.noise, tip=t("Замер тишины: насколько сабы громче фона", "Records silence: how far the subs are above the background"))))
         self.off, o = frame(); o.addLayout(row(label(t("Доступ к микрофону и miniDSP выключен.", "Microphone and miniDSP access is off.")), None, button(t("Открыть «Оборудование»", "Open Hardware"), lambda: app.show_page("hw"), "go"))); v.addWidget(self.off)
         self.meas, m = frame(); v.addWidget(self.meas)
-        self.pos = combo([]); self.pos.setMinimumWidth(130)
+        self.pos = combo([]); self.pos.setMinimumWidth(130); self.pos.currentIndexChanged.connect(lambda _i: self.moved())
         m.addLayout(row(label(t("Микрофон стоит:", "Microphone at:"), "muted"), self.pos, button(t("Новая точка", "New position"), self.new_pos), None, self.order_lbl())); self.btns = W.QHBoxLayout(); m.addLayout(self.btns)
         self.near, n = frame(); v.addWidget(self.near)
         n.addWidget(label(t("Микрофон в 2 см от центра диффузора, потом у края порта. По провалу у диффузора программа найдёт настройку порта и поставит безопасные пределы.",
@@ -41,13 +41,33 @@ class MicPage(DockPage):
             self.p.add_position(); self.app.changed()
         i = self.pos.currentIndex(); return self.p.positions[max(0, min(i, len(self.p.positions) - 1))]["id"]
 
+    def moved(self):
+        """Another position is chosen: its curves, and whether it takes part in the run."""
+        self.draw(); self.state()
+
+    def state(self):
+        """Under the buttons: which measurements of this position the run will use."""
+        p = self.p
+        if self.kind.value == "near" or not p.positions:
+            return self.res.setText("")
+        q = p.positions[max(0, self.pos.currentIndex())]; have = [(s["name"], p.find(q["id"], f"sub:{s['id']}")) for s in p.subs]; miss = [n for n, m in have if m is None]; name = q["name"]; c = B.WARN
+        if len(miss) == len(have):
+            x = t(f"{name}: замеров ещё нет.", f"{name}: no measurements yet."); c = B.MUTED
+        elif miss:
+            x = t(f"{name}: не хватает замера: {', '.join(miss)}. Пока его нет, точка в расчёт не войдёт.", f"{name}: missing: {', '.join(miss)}. Until it is measured, this position is not used in the run.")
+        elif q["id"] not in p.opt_inputs()[0]:
+            x = t(f"{name}: все сабы замерены, но в расчёте точка не участвует: важность 0 или она дополнительная.", f"{name}: all subs are measured, but the run does not use this position: its importance is 0 or it is an extra one.")
+        else:
+            x = t(f"{name}: в расчёт пойдут ", f"{name}: the run will use ") + ", ".join(n + (f" ({m.meta['time']})" if m.meta.get("time") else "") for n, m in have) + "."; c = B.GOOD
+        self.res.setText(x); self.res.setStyleSheet(f"color: {c};")
+
     def new_pos(self):
         self.p.add_position(); self.app.changed(); self.pos.setCurrentIndex(len(self.p.positions) - 1)
 
     def refresh(self):
         p = self.p; on = self.app.cfg.hw["enabled"]; near = self.kind.value == "near"; auto = H.auto_dsp(self.app)
-        self.off.setVisible(not on); self.meas.setVisible(on and not near); self.near.setVisible(near); i = self.pos.currentIndex(); self.pos.clear(); self.pos.addItems([self.app.pos_title(q["id"]) for q in p.positions])
-        ids = [q["id"] for q in p.positions]; self.pos.setCurrentIndex(i if 0 <= i < len(ids) else (ids.index(p.mlp_id()) if p.mlp_id() in ids else 0))
+        self.off.setVisible(not on); self.meas.setVisible(on and not near); self.near.setVisible(near); i = self.pos.currentIndex(); self.pos.blockSignals(True); self.pos.clear(); self.pos.addItems([self.app.pos_title(q["id"]) for q in p.positions])
+        ids = [q["id"] for q in p.positions]; self.pos.setCurrentIndex(i if 0 <= i < len(ids) else (ids.index(p.mlp_id()) if p.mlp_id() in ids else 0)); self.pos.blockSignals(False)
         self.order.setText(t("Главное место меряйте последним и больше не трогайте микрофон.", "Measure the main seat last and leave the microphone there.") if len(ids) > 1 else "")
         clear_layout(self.btns)
         if auto:
@@ -69,7 +89,7 @@ class MicPage(DockPage):
             x = t(f"Порт {pr['fb']:.0f} Гц: сабсоник {pr['subsonic_hz']:g} Гц, без подъёмов ниже {pr['noboost_below']:g} Гц", f"Port {pr['fb']:.0f} Hz: subsonic {pr['subsonic_hz']:g} Hz, no boost below {pr['noboost_below']:g} Hz") if pr.get("fb") and not sealed else ("" if have else t("нужен замер", "needs a measurement"))
             x = self.box_text(pr["box"]) if sealed and pr.get("box") else x; lt = self.p.constraints[s["id"]].lt if sealed else None; x += (("  ·  " if x else "") + f"Linkwitz {lt[0]:g} → {lt[2]:g} " + t("Гц", "Hz")) if lt else ""
             self.nf.addWidget(label(x, "muted"), r, 4); b = button(t("В пределы", "Apply to limits"), lambda s=s: self.apply(s)); b.setEnabled(bool(pr.get("fb")) and not sealed); self.nf.addWidget(b, r, 5); b.setVisible(not sealed); b = button("Linkwitz transform", lambda s=s: self.linkwitz(s), tip=t("Продлить бас закрытого саба вниз", "Extend a sealed sub lower") if sealed else t("Только для закрытого саба. Отметьте «Закрытый» у саба на странице «Замеры».", "Only for a sealed sub. Tick Sealed at the sub on the Measurements page.")); b.setEnabled(sealed); self.nf.addWidget(b, r, 6); self.nf.setColumnStretch(4, 1)
-        self.draw()
+        self.draw(); self.state()          # the verdict of a new measurement is written over this line later
 
     # ---- measurements
     def one(self, source, sid):
@@ -194,9 +214,9 @@ class MicPage(DockPage):
                 if m:
                     ms.append((m, s["name"], B.CURVES[j % 8], False))
             m = p.find(pid, "sum"); n = next((x for x in reversed(p.measurements) if x.source == "noise" and x.pos == pid), None)
-            ms += [(m, t("Все вместе", "All together"), B.MAIN, False)] if m else []; ms += [(n, t("Шум", "Noise"), B.MUTED, True)] if n else []
+            ms += [(m, t("Все вместе, только для проверки", "All together, only a check"), B.MUTED, True)] if m else []; ms += [(n, t("Шум", "Noise"), B.CURVES[4], True)] if n else []
         ys = []
         for m, name, col, d in ms:
-            f = dsp.log_grid(max(10, m.freq[0]), min(300, m.freq[-1]), 48); y = dsp.smooth_db(f, dsp.interp_complex(m.freq, m.H, f), 12); ch.curve(f, y, name, col, 2.2, d); ys.append(y)
+            f = dsp.log_grid(max(10, m.freq[0]), min(300, m.freq[-1]), 48); y = dsp.smooth_db(f, dsp.interp_complex(m.freq, m.H, f), 12); ch.curve(f, y, name, col, 1.3 if d and self.kind.value != "near" else 2.2, d, 0.7 if d and self.kind.value != "near" else 1.0); ys.append(y)
         if ys:
             a = np.concatenate(ys); ch.view(10, 200, max(np.percentile(a, 2) - 4, a.max() - 70), a.max() + 4)

@@ -73,7 +73,7 @@ The calculation is the same. Only the way the filters reach your equalizer chang
 - Two calibration files: 90° for the seats and 0° for close to the cone. The program picks the right one.
 - Imports REW measurements (text with phase, impulse as WAV) and `.frd`. Positions and subs are recognized from the file names.
 - Checks the files and warns about missing phase, smoothing, a missing timing reference or a cut tail.
-- Guides you through all the seats in the right order.
+- Guides you through all the seats in the right order. For every seat you see exactly the measurements that the run will use, and what is still missing.
 - WASAPI exclusive mode on Windows, to bypass the system mixer.
 
 ![Measurements page](docs/measurements.png)

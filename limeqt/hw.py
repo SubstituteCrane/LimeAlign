@@ -395,7 +395,7 @@ def store_measurement(app, res, pid, source, near=False):
     m.pos, m.source = pid, source
     if getattr(r, "harm", None):
         h = r.harm; rd = lambda a: [None if not np.isfinite(v) else round(float(v), 1) for v in a]
-        m.meta["harm"] = dict(f=[round(float(v), 2) for v in h["f"]], L={str(k): rd(v) for k, v in h["L"].items()}, noise=rd(h["noise"]))
+        m.meta["harm"] = dict(f=[round(float(v), 2) for v in h["f"]], L={str(k): rd(v) for k, v in h["L"].items()}, noise={str(k): rd(v) for k, v in h["noise"].items()})
     if source.startswith(("sub:", "nf_cone:")):
         m.meta["trim"] = p.trim.get(source.split(":", 1)[1], 0.0)
     elif source in ("sum",) or source.startswith("chk:"):

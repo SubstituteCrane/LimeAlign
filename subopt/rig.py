@@ -245,7 +245,7 @@ class Rig:
             return None
         k0 = self.spl - self.st.level_dbfs + 3.01
         fix = lambda f: k0 - (np.interp(f, self.cal.freq, self.cal.db) if self.cal is not None else 0.0)
-        return dict(f=h["f"], L={k: v + fix(k * h["f"]) for k, v in h["L"].items()}, noise=h["noise"] + fix(3 * h["f"]))
+        return dict(f=h["f"], L={k: v + fix(k * h["f"]) for k, v in h["L"].items()}, noise={k: v + fix(k * h["f"]) for k, v in h["noise"].items()})
 
     def measure_tone(self, freq, level_dbfs, seconds=3.0):
         """A pure tone on a sub: → harmonics.tone in the units of the measurement."""
