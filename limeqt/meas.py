@@ -10,7 +10,8 @@ from PySide6.QtCore import Qt
 from subopt import dsp, gainmatch as G, measure as M
 from subopt.i18n import tr
 from . import base as B, hw as H
-from .base import t, label, button, row, check, num, combo, Segments, Chart, DockPage, table, wrap_phase, clear_layout, frame
+from .chart import Chart, param
+from .base import t, label, button, row, check, num, combo, Segments, DockPage, table, wrap_phase, clear_layout, frame
 
 NEAR_DROP = 10.0        # it is loud close up: the sweep is this much quieter than usual
 
@@ -315,7 +316,7 @@ class MeasPage(DockPage):
         box, b = frame(None, (10, 8, 10, 8)); b.setSpacing(4)
         self.phase = check(t("Фаза", "Phase"), True, lambda on: self.ph.setVisible(on)); b.addLayout(row(label(t("Отмеченные замеры", "Ticked measurements"), "h"), None, self.phase))
         inner = W.QSplitter(Qt.Orientation.Vertical); inner.setHandleWidth(4); b.addWidget(inner, 1)
-        self.ch = Chart(t("дБ", "dB"), t("дБ", "dB")); self.ph = Chart("°", "°", 0); self.ph.setXLink(self.ch); self.ch.links, self.ph.links = [self.ph], [self.ch]
+        self.ch = Chart(t("дБ", "dB"), t("дБ", "dB"), key="meas", smooth=12, legend=False); self.ph = Chart("°", "°", 0, master=self.ch); self.ch.on_change = self.recolour; self.ch.on_hide = self.tick_one; self.ch.params = lambda _f, _y: [param("phase", t("Фаза", "Phase"), "check", self.phase.isChecked(), self.phase.setChecked)]; self.ph.setXLink(self.ch); self.ch.links, self.ph.links = [self.ph], [self.ch]
         self.ph.getPlotItem().getAxis("left").setTicks([[(-180, "−180"), (0, "0"), (180, "180")]]); self.ph.setMouseEnabled(y=False)
         inner.addWidget(self.ch); inner.addWidget(self.ph); inner.setSizes([500, 110]); inner.setStretchFactor(0, 5); inner.setStretchFactor(1, 1)
         sp.addWidget(box); sp.setSizes([270, 500]); sp.setStretchFactor(1, 1); self.setCentralWidget(c)
@@ -391,6 +392,19 @@ class MeasPage(DockPage):
         if it.column() == 0:
             self.p.measurements[it.row()].meta["show"] = it.checkState() == Qt.CheckState.Checked; self.app.touch(); self.draw()
 
+    def tick_one(self, key, on):
+        """A curve hidden from the menu of the chart is the same as an unticked measurement."""
+        r = next((i for i, m in enumerate(self.p.measurements) if m.id == key), None)
+        if r is not None:
+            self.tab.item(r, 0).setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+
+    def recolour(self):
+        """The look of the chart has changed: the marks in the list follow it."""
+        self.tab.blockSignals(True)
+        for r, m in enumerate(self.p.measurements):
+            px = QtGui.QPixmap(14, 14); px.fill(QtGui.QColor(self.ch.colour(m.id, B.CURVES[r % len(B.CURVES)]))); self.tab.item(r, 0).setIcon(QtGui.QIcon(px))
+        self.tab.blockSignals(False); self.draw()
+
     def refresh(self):
         p = self.p; keep = {m.id for m in self.sel()}; self.tab.blockSignals(True); self.tab.setRowCount(len(p.measurements))
         for r, m in enumerate(p.measurements):
@@ -406,7 +420,7 @@ class MeasPage(DockPage):
                 it = W.QTableWidgetItem(tx)
                 if c == 0:
                     it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable); it.setCheckState(Qt.CheckState.Checked if self.shown(m) else Qt.CheckState.Unchecked)
-                    px = QtGui.QPixmap(14, 14); px.fill(QtGui.QColor(B.CURVES[r % len(B.CURVES)])); it.setIcon(QtGui.QIcon(px))
+                    px = QtGui.QPixmap(14, 14); px.fill(QtGui.QColor(self.ch.colour(m.id, B.CURVES[r % len(B.CURVES)]))); it.setIcon(QtGui.QIcon(px))
                 if m.excluded:
                     it.setForeground(QtGui.QColor(B.OFF))
                 self.tab.setItem(r, c, it)
@@ -424,7 +438,7 @@ class MeasPage(DockPage):
     def side(self):
         clear_layout(self.rl); p = self.p; auto = not H.own_eq(p)
         for s in p.subs:
-            e = W.QLineEdit(s["name"]); e.editingFinished.connect(lambda s=s, e=e: self.rename(s, e)); it = [label(f"<span style='color:{s['color']}'>●</span>"), e]
+            e = W.QLineEdit(s["name"]); e.editingFinished.connect(lambda s=s, e=e: self.rename(s, e)); it = [label(f"<span style='color:{B.sub_color(p, p.subs.index(s))}'>●</span>"), e]
             if auto:
                 if H.APO:
                     o = combo(H.CHANNELS, H.out_of(p, s), tip=t("Канал звуковой карты, к которому подключён саб. Не выбирайте каналы, на которых играют колонки", "Sound card channel this sub is connected to. Do not choose channels used by speakers"))
@@ -473,10 +487,10 @@ class MeasPage(DockPage):
         for r, m in enumerate(self.p.measurements):
             if not self.shown(m):
                 continue
-            f = dsp.log_grid(max(10, m.freq[0]), min(300, m.freq[-1]), 48); Hh = dsp.interp_complex(m.freq, m.H, f); y = dsp.smooth_db(f, Hh, 12); f1 = max(f1, f[-1])
+            f = dsp.log_grid(max(10, m.freq[0]), min(300, m.freq[-1]), 48); Hh = dsp.interp_complex(m.freq, m.H, f); y = self.ch.level(f, Hh); f1 = max(f1, f[-1])
             if m.source != "noise":
                 ys.append(y)
-            kw = dict(color=B.CURVES[r % len(B.CURVES)], dash=m.excluded, alpha=0.35 if sel and m.id not in sel else 1.0, z=5 if m.id in sel else 1)
+            kw = dict(key=m.id, color=B.CURVES[r % len(B.CURVES)], dash=m.excluded, alpha=0.35 if sel and m.id not in sel else 1.0, z=5 if m.id in sel else 1)
             self.ch.curve(f, y, m.filename, width=3 if m.id in sel else 1.8, **kw)
             if m.meta.get("has_phase", True):
                 fp, yp = wrap_phase(f, Hh); self.ph.curve(fp, yp, m.filename, width=1.2, **kw)

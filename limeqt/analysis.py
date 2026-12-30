@@ -10,7 +10,9 @@ from PySide6.QtCore import Qt
 
 from subopt import decay as D, harmonics as HM, impulse as I, measure as M
 from . import base as B, hw as H
-from .base import t, label, button, row, num, combo, frame, Segments, Chart, DockPage, table, fill
+from . import chart as C
+from .chart import Chart, param
+from .base import t, label, button, row, num, combo, frame, Segments, DockPage, table, fill
 from .physics import ask
 from .zone import ZoneView
 
@@ -35,7 +37,7 @@ class AnalysisPage(DockPage):
         self.tone, tb = frame(None, (12, 8, 12, 8)); self.tf, self.tl = num(40, 12, 300, 1, t(" Гц", " Hz"), 1), num(-30, -60, M.MAX_LEVEL_DBFS, 0, " dBFS")
         self.tf.valueChanged.connect(lambda _v: self.draw()); self.near = B.check(t("Микрофон у диффузора", "Microphone at the cone"), tip=t("Вблизи комната почти не мешает, это самый честный замер искажений самого саба.", "Up close the room hardly matters: the fairest way to see the sub's own distortion."))
         self.tb = button(t("Сыграть тон и показать спектр", "Play the tone and show the spectrum"), self.play, "go"); tb.addLayout(row(label(t("Частота", "Frequency"), "muted"), self.tf, label(t("Уровень тона", "Tone level"), "muted"), self.tl, self.near, None, self.tb)); v.addWidget(self.tone)
-        self.zone = ZoneView(app); v.addWidget(self.zone, 1); self.zone.hide(); self.box, self.g0 = frame(None, (10, 8, 10, 8)); self.g = W.QHBoxLayout(); self.loud = B.check(t("При одинаковой громкости", "At equal loudness"), bool(app.cfg.flags.get("imp_equal")), self.pick_loud, t("Поднять или опустить «После» так, чтобы энергия совпала с «До». Видно форму, а не то, что фильтры сделали тише.", "Raise or lower “After” so that its energy equals “Before”. You see the shape, not the fact that the filters made it quieter.")); self.opt = W.QWidget(); r = row(self.hv, self.allsw, None, self.loud, self.lsp, self.span, self.wave, self.unit); r.setContentsMargins(0, 0, 0, 0); self.opt.setLayout(r); self.g0.addWidget(self.opt); self.curves = W.QWidget(); self.cv = W.QHBoxLayout(self.curves); self.cv.setContentsMargins(0, 0, 0, 0); self.cv.setSpacing(14); self.off = set(app.cfg.flags.get("curves_off") or ()); self.g0.addWidget(self.curves); self.g0.addLayout(self.g, 1); v.addWidget(self.box, 1); self.setCentralWidget(c)
+        self.zone = ZoneView(app); v.addWidget(self.zone, 1); self.zone.hide(); self.box, self.g0 = frame(None, (10, 8, 10, 8)); self.g = W.QHBoxLayout(); self.loud = B.check(t("При одинаковой громкости", "At equal loudness"), bool(app.cfg.flags.get("imp_equal")), self.pick_loud, t("Поднять или опустить «После» так, чтобы энергия совпала с «До». Видно форму, а не то, что фильтры сделали тише.", "Raise or lower “After” so that its energy equals “Before”. You see the shape, not the fact that the filters made it quieter.")); self.opt = W.QWidget(); r = row(self.hv, self.allsw, None, self.loud, self.lsp, self.span, self.wave, self.unit); r.setContentsMargins(0, 0, 0, 0); self.opt.setLayout(r); self.g0.addWidget(self.opt); self.g0.addLayout(self.g, 1); v.addWidget(self.box, 1); self.setCentralWidget(c)
         w = W.QWidget(); l1 = W.QHBoxLayout(w); l1.setContentsMargins(10, 6, 10, 10); self.tab = table(["1"]); l1.addWidget(self.tab, 3)
         self.info = W.QLabel(); self.info.setWordWrap(True); self.info.setAlignment(Qt.AlignmentFlag.AlignTop); self.info.setTextFormat(Qt.TextFormat.RichText); sc = W.QScrollArea(); sc.setWidgetResizable(True); sc.setFrameShape(W.QFrame.Shape.NoFrame); sc.setWidget(self.info); sc.setStyleSheet(f"background: {B.PANEL};"); l1.addWidget(sc, 2)
         d = self.dock(t("Подробности", "Details"), w, Qt.DockWidgetArea.BottomDockWidgetArea); self.resizeDocks([d], [180], Qt.Orientation.Vertical); app.job.busy_changed.connect(lambda b: self.tb.setEnabled(not b))
@@ -77,7 +79,7 @@ class AnalysisPage(DockPage):
         if not all(ms) or prm is not None and len(prm) != len(p.subs) or any(c == "stop" for c, _k in D.problems(ms)):
             return None
         cons = p.cons_list(); P = [prm[j] for j in idx] if prm is not None else None; C = [cons[j] for j in idx]; f, u = D.uniform(ms)
-        subs = [(p.subs[j]["name"], B.CURVES[j % 8], f, D.O.predict([u[k]], [P[k]] if P else None, [C[k]], f, with_hp=P is not None)) for k, j in enumerate(idx)]
+        subs = [(p.subs[j]["name"], B.sub_color(p, j), f, D.O.predict([u[k]], [P[k]] if P else None, [C[k]], f, with_hp=P is not None)) for k, j in enumerate(idx)]
         return dict(name=name, kind=kind, ms=ms, total=(f, sum(x[3] for x in subs)), subs=subs)
 
     def compute(self):
@@ -101,8 +103,7 @@ class AnalysisPage(DockPage):
     def draw(self):
         while self.g.count():
             w = self.g.takeAt(0).widget(); w.hide(); w.deleteLater()
-        self.fill_curves()
-        self.tab.setRowCount(0); k = self.kind.value
+        self.tab.setRowCount(0); k = self.kind.value; self.loud.setVisible(k == "imp" and bool(self.Bb))
         if k == "harm":
             return self.draw_thd() if self.hv.value == "thd" else self.draw_harm()
         if k == "zone":
@@ -113,7 +114,30 @@ class AnalysisPage(DockPage):
         {"imp": self.draw_imp, "gd": self.draw_gd, "water": self.draw_water, "spec": self.draw_spec, "t60": self.draw_line, "c80": self.draw_line}[k]()
 
     def holder(self, title, *chart):
-        w = W.QWidget(); l1 = W.QVBoxLayout(w); l1.setContentsMargins(0, 0, 0, 0); l1.addWidget(label(title, "h")); ch = Chart(*chart[:3], **(chart[3] if len(chart) > 3 else {})); l1.addWidget(ch, 1); self.g.addWidget(w, 1); return ch
+        w = W.QWidget(); l1 = W.QVBoxLayout(w); l1.setContentsMargins(0, 0, 0, 0); l1.addWidget(label(title, "h")); ch = self.ready(Chart(*chart[:3], renew=True, **(chart[3] if len(chart) > 3 else {}))); l1.addWidget(ch, 1); self.g.addWidget(w, 1); return ch
+
+    def ready(self, ch):
+        """Charts of this page are made anew for every redraw, so a redraw never happens inside their own event."""
+        ch.on_change = lambda: QtCore.QTimer.singleShot(0, self.draw); ch.params = self.offers; return ch
+
+    def offers(self, f, _y):
+        """What the menu of a chart may change in the open view."""
+        k = self.kind.value; out = []; ms = t(" мс", " ms")
+        if k in ("imp", "water", "spec"):
+            out.append(param("span", t("Показать", "Show"), "pick", self.span.currentText(), lambda v: (self.span.setCurrentText(v), QtCore.QTimer.singleShot(0, self.draw)), options=[(self.span.itemText(i), self.span.itemText(i) + ms) for i in range(self.span.count())]))
+        if k == "imp":
+            out.append(param("wave", t("Вид", "View"), "pick", self.wave.value, self.wave.set, options=[("wave", t("Волна", "Wave")), ("env", t("Огибающая", "Envelope"))]))
+            if self.Bb:
+                out.append(param("loud", t("При одинаковой громкости", "At equal loudness"), "check", self.loud.isChecked(), self.loud.setChecked))
+        if k == "harm":
+            thd = self.hv.value == "thd"; out.append(param("hv", t("Вид", "View"), "pick", self.hv.value, self.hv.set, options=[("h", t("По гармоникам", "By harmonic")), ("thd", "THD")]))
+            if thd:
+                out.append(param("all", t("Прежние свипы тоже", "Earlier sweeps too"), "check", self.allsw.isChecked(), self.allsw.setChecked))
+            else:
+                out.append(param("unit", t("Единицы", "Units"), "pick", self.unit.value, self.unit.set, options=[("db", t("дБ", "dB")), ("pc", "%"), ("spl", "SPL")]))
+            if f:
+                x = round(min(max(f, self.tf.minimum()), self.tf.maximum()), 1); out.insert(0, param("tf", t(f"Смотреть {x:g} Гц в таблице", f"Show {x:g} Hz in the table"), "do", set=lambda: self.tf.setValue(x), group="here"))
+        return out
 
     def cols(self, names):
         self.tab.show(); self.tab.setColumnCount(len(names)); self.tab.setHorizontalHeaderLabels(names); self.tab.horizontalHeader().setSectionResizeMode(W.QHeaderView.ResizeMode.Stretch)
@@ -129,18 +153,7 @@ class AnalysisPage(DockPage):
     def keys(self, q):
         """Curves of one source with a key that survives renaming: (key, name, colour, f, H); the sum is last."""
         n = len(q["subs"]); w = self.what.currentIndex(); ids = [s["id"] for s in self.p.subs] if w <= 0 else [self.p.subs[w - 1]["id"]]
-        return ([(ids[i] if i < len(ids) else str(i), *x) for i, x in enumerate(q["subs"])] if n > 1 else []) + [("sum", t("Сумма", "Sum") if n > 1 else q["subs"][0][0] if q["subs"] else t("Все вместе", "All together"), B.MAIN, *q["total"])]
-
-    def fill_curves(self):
-        """Check boxes that hide curves; the same for Before and After."""
-        B.clear_layout(self.cv) if self.cv.count() > 1 else None; k = self.kind.value; L = self.keys(self.A) if self.A else []; see = k in ("imp", "gd") and (len(L) > 1 or k == "imp" and bool(self.Bb))
-        if see and len(L) > 1:
-            for key, n, c, *_x in L:
-                x = B.check(n, key not in self.off, lambda on, key=key: self.pick_curve(key, on)); pm = QtGui.QPixmap(22, 22); pm.fill(Qt.GlobalColor.transparent); p = QtGui.QPainter(pm); B.draw_mark(p, QtCore.QRectF(3, 3, 16, 16), c); p.end(); pm.setDevicePixelRatio(2); x.setIcon(QtGui.QIcon(pm)); x.setIconSize(QtCore.QSize(11, 11)); self.cv.addWidget(x)
-        self.cv.addStretch(1); self.curves.setVisible(see); self.loud.setVisible(k == "imp" and bool(self.Bb))
-
-    def pick_curve(self, key, on):
-        self.off.discard(key) if on else self.off.add(key); self.app.cfg.flags["curves_off"] = sorted(self.off); self.app.cfg.save(); QtCore.QTimer.singleShot(0, self.draw)
+        return ([("sub:" + (ids[i] if i < len(ids) else str(i)), *x) for i, x in enumerate(q["subs"])] if n > 1 else []) + [("sum", t("Сумма", "Sum") if n > 1 else q["subs"][0][0] if q["subs"] else t("Все вместе", "All together"), B.MAIN, *q["total"])]
 
     def pick_loud(self, on):
         self.app.cfg.flags["imp_equal"] = bool(on); self.app.cfg.save(); QtCore.QTimer.singleShot(0, self.draw)
@@ -156,12 +169,13 @@ class AnalysisPage(DockPage):
             if eq and e != e0:
                 k = np.sqrt(e0 / e); rows = [(a, n, c, x * k, y) for a, n, c, x, y in rows]; name += t(" · громкость выровнена", " · equal loudness")
             top = max(top, max(np.abs(x[3]).max() for x in rows)); data.append((name, rows))
-        for name, rows in data:
-            ch = self.holder(name, t("доля от пика", "fraction of peak"), "", 2, dict(logx=False, xunit=t("мс", "ms"))); chs.append(ch); lo = -0.02 if env else -1.05; many = len(rows) > 1
+        for k, (name, rows) in enumerate(data):
+            ch = self.holder(name, t("доля от пика", "fraction of peak"), "", 2, dict(logx=False, xunit=t("мс", "ms"), key="an.time", part=f".imp{k}")); chs.append(ch); lo = -0.02 if env else -1.05; many = len(rows) > 1
             for key, n, c, x, a in rows:
-                if many and key in self.off:
-                    continue
-                ch.curve(tt * 1000, (np.abs(x) if env else x.real) / top, n, c, 2.6 if c == B.MAIN else 1.6, z=3 if c == B.MAIN else 1); q = QtGui.QColor(c); q.setAlpha(110)
+                if many and key in ch.off():
+                    ch.curve(tt[:2] * 1000, np.zeros(2), n, c, key=key); continue
+                c = ch.colour(key, c)
+                ch.curve(tt * 1000, (np.abs(x) if env else x.real) / top, n, c, 2.6 if key == "sum" else 1.6, z=3 if key == "sum" else 1, key=key); q = QtGui.QColor(c); q.setAlpha(110)
                 ln = pg.InfiniteLine(a * 1000, angle=90, pen=pg.mkPen(q, width=1.2, style=Qt.PenStyle.DotLine)); ln.setZValue(-1); ch.addItem(ln, ignoreBounds=True)
                 ch.addItem(pg.ScatterPlotItem([a * 1000], [lo + (0.045 if env else 0.075)], symbol="t1", size=11, pen=pg.mkPen(None), brush=pg.mkBrush(c)), ignoreBounds=True)
             ch.addItem(pg.InfiniteLine(0, angle=90, pen=pg.mkPen(B.LINE, style=Qt.PenStyle.DashLine))); ch.view(-80, T * 1000, lo, 1.05)
@@ -175,12 +189,10 @@ class AnalysisPage(DockPage):
 
     def draw_gd(self):
         z = self.zero(); chs = []; ys = []; a, b = self.band(); data = []
-        for name, q in self.items():
-            ch = self.holder(name, t("мс", "ms"), t("мс", "ms"), 1); chs.append(ch); S = self.keys(q); r = []
+        for k, (name, q) in enumerate(self.items()):
+            ch = self.holder(name, t("мс", "ms"), t("мс", "ms"), 1, dict(key="an.time", part=f".gd{k}")); chs.append(ch); S = self.keys(q); r = []
             for key, n, c, f, h in S:
-                g, ok = I.group_delay(f, h); g = (g - z) * 1000; w = 2.6 if c == B.MAIN else 1.5; good = np.where(ok, g, np.nan)
-                if len(S) < 2 or key not in self.off:
-                    ch.curve(f, g, n, c, 1.0, True, 0.35); ch.lines.pop(); ch.curve(f, good, n, c, w)
+                g, ok = I.group_delay(f, h); g = (g - z) * 1000; w = 2.6 if key == "sum" else 1.5; good = np.where(ok, g, np.nan); ch.curve(f, g, n, c, 1.0, True, 0.35, key=key, silent=True); ch.curve(f, good, n, c, w, key=key)
                 s = ok & (f >= a) & (f <= b); ys.append(g[s]); r.append((n, f, good))
             data.append((name, r))
         y = np.concatenate(ys) if ys else np.zeros(1); y = y if len(y) else np.zeros(1); lo, hi = np.percentile(y, 1), np.percentile(y, 99)
@@ -232,9 +244,9 @@ class AnalysisPage(DockPage):
         f = [self.dec(q)["f"] for _n, q in self.items()]; return max(15.0, max(x[0] for x in f)), min(min(x[-1] for x in f), max(self.band()[1] * 1.25, 100.0))
 
     def draw_line(self):
-        ms = self.kind.value == "t60"; ch = Chart(t("T60, мс", "T60, ms") if ms else t("C80, дБ", "C80, dB"), t("мс", "ms") if ms else t("дБ", "dB"), 0 if ms else 1); self.g.addWidget(ch); it = self.items(); x0, x1 = self.xr(); top, lo = 300.0, 0.0
-        for (name, q), col, wd, ds in zip(it, (B.MUTED, B.MAIN) if len(it) > 1 else (B.MAIN,), (1.8, 3.0), (len(it) > 1, False)):
-            a = self.dec(q); y = a["t60"] * 1000 if ms else a["c80"]; ch.curve(a["f"], y, name, col, wd, dash=ds); s = (a["f"] >= x0) & (a["f"] <= x1) & np.isfinite(y)
+        ms = self.kind.value == "t60"; ch = Chart(t("T60, мс", "T60, ms") if ms else t("C80, дБ", "C80, dB"), t("мс", "ms") if ms else t("дБ", "dB"), 0 if ms else 1, key="an." + self.kind.value, renew=True); self.ready(ch); self.g.addWidget(ch); it = self.items(); x0, x1 = self.xr(); top, lo = 300.0, 0.0
+        for key, (name, q), col, wd, ds in zip(("before", "after") if len(it) > 1 else ("after",), it, (B.MUTED, B.MAIN) if len(it) > 1 else (B.MAIN,), (1.8, 3.0), (len(it) > 1, False)):
+            a = self.dec(q); y = a["t60"] * 1000 if ms else a["c80"]; ch.curve(a["f"], y, name, col, wd, dash=ds, key=key); s = (a["f"] >= x0) & (a["f"] <= x1) & np.isfinite(y)
             if s.any():
                 top, lo = max(top, y[s].max()), min(lo, y[s].min())
         ch.view(x0, x1, 0 if ms else lo - 2, top * 1.1 if ms else D.C_LIMIT + 3); self.decay_info(self.kind.value)
@@ -242,7 +254,7 @@ class AnalysisPage(DockPage):
     def draw_spec(self):
         cm = pg.ColorMap([0, 0.3, 0.55, 0.75, 0.92, 1], list(B.HEAT)); chs = []; T = float(self.span.currentText()); f0, f1 = self.xr()
         for name, q in self.items():
-            a = self.dec(q); ch = self.holder(name, t("Время, мс", "Time, ms"), t("мс", "ms"), 0); chs.append(ch); x = np.linspace(math.log10(f0), math.log10(f1), 420); n = max(2, int(np.searchsorted(a["t"], T / 1000)))
+            a = self.dec(q); ch = self.holder(name, t("Время, мс", "Time, ms"), t("мс", "ms"), 0, dict(key="an.spec")); chs.append(ch); x = np.linspace(math.log10(f0), math.log10(f1), 420); n = max(2, int(np.searchsorted(a["t"], T / 1000)))
             im = np.array([np.interp(10 ** x, a["f"], a["L"][:, j]) for j in range(n)]).T; it = pg.ImageItem(im, levels=(FLOOR, 5)); it.setLookupTable(cm.getLookupTable(nPts=256)); it.setRect(QtCore.QRectF(x[0], 0, x[-1] - x[0], a["t"][n - 1] * 1000)); ch.addItem(it); ch.view(f0, f1, 0, T)
 
             def rd(f, y, a=a, n=n):
@@ -254,7 +266,7 @@ class AnalysisPage(DockPage):
         """Slices of the response at equal intervals: the far one is the arrival of the sound, the near one the end of the view."""
         T = float(self.span.currentText()); f0, f1 = self.xr(); N, depth, skew = 32, 30.0, 0.10; W_ = math.log10(f1 / f0); chs = []; ca, cb = QtGui.QColor(B.ACC), QtGui.QColor(B.CURVES[0]); hz = [f for f in (15, 20, 30, 40, 50, 60, 80, 100, 150, 200) if f0 <= f <= f1]
         for name, q in self.items():
-            a = self.dec(q); ch = self.holder(name, "", t("дБ", "dB"), 1); chs.append(ch); pi = ch.getPlotItem(); pi.showGrid(False, False); pi.getAxis("left").setTicks([[(depth + d - FLOOR, f"{d:g}") for d in (0, -10, -20, -30, -40)]]); pi.getAxis("bottom").setStyle(showValues=False)
+            a = self.dec(q); ch = self.holder(name, "", t("дБ", "dB"), 1, dict(key="an.water", marks=False)); chs.append(ch); pi = ch.getPlotItem(); pi.showGrid(False, False); pi.getAxis("left").setTicks([[(depth + d - FLOOR, f"{d:g}") for d in (0, -10, -20, -30, -40)]]); pi.getAxis("bottom").setStyle(showValues=False)
             s = (a["f"] >= f0) & (a["f"] <= f1); lx = np.log10(a["f"][s]); pen = pg.mkPen(B.LINE)
             for f in hz:
                 x = math.log10(f); ch.addItem(pg.PlotDataItem([x, x, x + skew * W_], [depth - FLOOR + 5, depth, 0], pen=pen)); tx = pg.TextItem(f"{f}", color=B.MUTED, anchor=(0.5, 0)); tx.setPos(x + skew * W_, 0); ch.addItem(tx)
@@ -308,9 +320,9 @@ class AnalysisPage(DockPage):
 
     def draw_thd(self):
         """Total distortion over all frequencies at once."""
-        ch = self.holder(t("THD по частоте, гармоники со 2-й по 5-ю", "THD over frequency, harmonics 2 to 5"), "%", "%", 2); f0 = self.tf.value(); top = 1.0; low = 100.0; ends = [1e4, 0.0]; got = False; loud = []; rows = []; hz = t("Гц", "Hz"); d = t("дБ", "dB"); self.cols([t("Саб", "Sub"), t("Свип", "Sweep"), t("Частота", "Frequency"), t("Уровень тона", "Tone level"), "THD", t("Больше всего", "Highest"), t("Выше 10 %", "Above 10 %")]); ax = ch.getPlotItem().getAxis("left")
+        ch = self.holder(t("THD по частоте, гармоники со 2-й по 5-ю", "THD over frequency, harmonics 2 to 5"), "%", "%", 2, dict(key="an.thd")); ch.out = lambda v: 10 ** v; f0 = self.tf.value(); top = 1.0; low = 100.0; ends = [1e4, 0.0]; got = False; loud = []; rows = []; hz = t("Гц", "Hz"); d = t("дБ", "dB"); self.cols([t("Саб", "Sub"), t("Свип", "Sweep"), t("Частота", "Frequency"), t("Уровень тона", "Tone level"), "THD", t("Больше всего", "Highest"), t("Выше 10 %", "Above 10 %")]); ax = ch.getPlotItem().getAxis("left")
         for s in self.harm_subs():
-            c = B.CURVES[self.p.subs.index(s) % 8]
+            c = B.sub_color(self.p, self.p.subs.index(s))
             for k, (n, _lv, f, L, nz) in enumerate(self.sweeps_of(s["id"])):
                 got = True; y, clean = HM.total(L, nz); ok = np.isfinite(y) & (y > 0); f, y, clean, T = f[ok], y[ok], clean[ok], L[1][ok]
                 if not len(f):
@@ -318,12 +330,12 @@ class AnalysisPage(DockPage):
                 if k == 0:
                     loud.append((float(np.median(T)), float(np.median(100 * np.sqrt(sum(10 ** (nz[q][ok] / 10) for q in nz if q > 1) / 10 ** (T / 10)))), float(clean.mean())))
                 nm = s["name"] + (f" · {n}" if self.allsw.isChecked() else ""); ends = [min(ends[0], f[0]), max(ends[1], f[-1])]; z = np.log10(y); pale = self.wider(~clean) if clean.any() else ~clean
-                ch.curve(f, np.where(clean, z, np.nan), nm, c, (2.6, 1.8, 1.4, 1.2)[k], k > 0, 1.0 if k == 0 else 0.75); ch.curve(f, np.where(pale, z, np.nan), nm + t(" · не выше", " · at most"), c, 1.4, k > 0, 0.35); top, low = max(top, y.max()), min(low, y.min()); i = int(np.argmax(np.where(clean, y, 0))); over = f[clean & (y > 10)]; at = int(np.argmin(np.abs(f - f0))); has = f[0] * 0.97 <= f0 <= f[-1] * 1.03
+                ch.curve(f, np.where(clean, z, np.nan), nm, c, (2.6, 1.8, 1.4, 1.2)[k], k > 0, 1.0 if k == 0 else 0.75, key=f"sub:{s['id']}" + (f":{k}" if k else "")); ch.curve(f, np.where(pale, z, np.nan), nm + t(" · не выше", " · at most"), c, 1.4, k > 0, 0.35, key=f"sub:{s['id']}" + (f":{k}" if k else ""), legend=False); top, low = max(top, y.max()), min(low, y.min()); i = int(np.argmax(np.where(clean, y, 0))); over = f[clean & (y > 10)]; at = int(np.argmin(np.abs(f - f0))); has = f[0] * 0.97 <= f0 <= f[-1] * 1.03
                 rows.append([s["name"], n, f"{f0:g} {hz}", f"{np.interp(f0, f, T):.0f} {d}" if has else NONE, (("" if clean[at] else "< ") + f"{y[at]:.2g} %") if has else NONE, f"{y[i]:.2g} %, {f[i]:.0f} {hz}" if clean.any() else NONE, f"{over.min():.0f}–{over.max():.0f} {hz}" if len(over) else NONE])
         for v in (3, 10):
             ch.addItem(pg.InfiniteLine(math.log10(v), angle=0, pen=pg.mkPen(B.WARN if v == 3 else B.BAD, width=1, style=Qt.PenStyle.DashLine)))
         ax.setTicks([[(math.log10(v), f"{v:g}") for v in (0.1, 0.3, 1, 3, 10, 30, 100)]]); ends = ends if ends[1] > 0 else [10.0, 200.0]; ch.view(ends[0], ends[1], math.log10(max(0.05, min(1.0, low * 0.7))), math.log10(max(20, min(150, top * 1.4)))); hold = ch.lines
-        ln = pg.InfiniteLine(math.log10(f0), angle=90, movable=True, pen=pg.mkPen(B.ACC, width=1.6), hoverPen=pg.mkPen(B.ACC, width=3)); ln.sigPositionChangeFinished.connect(lambda x: QtCore.QTimer.singleShot(0, lambda v=10 ** x.value(): self.tf.setValue(round(v, 1)))); ch.addItem(ln); B.Grip(ch, ln, done=lambda x=ln: x.sigPositionChangeFinished.emit(x))
+        ln = pg.InfiniteLine(math.log10(f0), angle=90, movable=True, pen=pg.mkPen(B.ACC, width=1.6), hoverPen=pg.mkPen(B.ACC, width=3)); ln.sigPositionChangeFinished.connect(lambda x: QtCore.QTimer.singleShot(0, lambda v=10 ** x.value(): self.tf.setValue(round(v, 1)))); ch.addItem(ln); C.Grip(ch, ln, done=lambda x=ln: x.sigPositionChangeFinished.emit(x))
 
         def rd(f, _y):
             out = [f"<b>{f:.1f} {hz}</b>"]
@@ -342,20 +354,20 @@ class AnalysisPage(DockPage):
         for s in subs:
             h = self.harm_of(s["id"]); w = W.QWidget(); l1 = W.QVBoxLayout(w); l1.setContentsMargins(0, 0, 0, 0); l1.addWidget(label(s["name"], "h")); self.g.addWidget(w, 1); sp = W.QSplitter(Qt.Orientation.Vertical); sp.setHandleWidth(4); l1.addWidget(sp, 1)
             if h:
-                got = True; f, L, nz = h; ch = Chart({"db": t("относительно тона, дБ", "relative to the tone, dB"), "pc": "%", "spl": t("дБ", "dB")}[u], "%" if u == "pc" else d, 2 if u == "pc" else 1); sp.addWidget(ch); chs.append(ch); ys = []; top = L[1]
+                got = True; f, L, nz = h; ch = Chart({"db": t("относительно тона, дБ", "relative to the tone, dB"), "pc": "%", "spl": t("дБ", "dB")}[u], "%" if u == "pc" else d, 2 if u == "pc" else 1, key="an.harm", part="." + s["id"], renew=True); self.ready(ch); sp.addWidget(ch); chs.append(ch); ys = []; top = L[1]
                 rel = lambda v: HM.percent(v - top) if u == "pc" else v if u == "spl" else v - top; floor = rel(np.mean([nz[k] for k in (2, 3, 4, 5)], 0)); y2, some = HM.total(L, nz)
                 for k in (1, 2, 3, 4, 5) if u == "spl" else (2, 3, 4, 5):
-                    m = HM.heard(L[k], nz[k]) if k > 1 else np.ones(len(f), bool); y = rel(np.where(m, L[k], np.fmax(L[k], nz[k]))); y = np.where(self.wider(m) if m.any() else m, y, np.nan); ch.curve(f, y, f"H{k}" if k > 1 else t("Тон", "Tone"), COL[k], 2.4 if k < 4 else 1.4); ys.append(y[np.isfinite(y)])
-                ch.band(f, np.full(len(f), 0.0 if u == "pc" else floor.min() - 80), floor, B.MUTED); ch.curve(f, floor, t("Шум", "Noise"), B.MUTED, 1.0, True); ys.append(floor)
+                    m = HM.heard(L[k], nz[k]) if k > 1 else np.ones(len(f), bool); y = rel(np.where(m, L[k], np.fmax(L[k], nz[k]))); y = np.where(self.wider(m) if m.any() else m, y, np.nan); ch.curve(f, y, f"H{k}" if k > 1 else t("Тон", "Tone"), COL[k], 2.4 if k < 4 else 1.4, key=f"H{k}"); ys.append(y[np.isfinite(y)])
+                ch.band(f, np.full(len(f), 0.0 if u == "pc" else floor.min() - 80), floor, B.MUTED); ch.curve(f, floor, t("Шум", "Noise"), B.MUTED, 1.0, True, key="noise"); ys.append(floor)
                 loud.append((float(np.median(top)), float(np.median(HM.percent(10 * np.log10(sum(10 ** (nz[k] / 10) for k in (2, 3, 4, 5))) - top))), float(some.mean())))
-                ln = pg.InfiniteLine(math.log10(f0), angle=90, movable=True, pen=pg.mkPen(B.ACC, width=1.6), hoverPen=pg.mkPen(B.ACC, width=3)); ln.sigPositionChangeFinished.connect(lambda x: QtCore.QTimer.singleShot(0, lambda v=10 ** x.value(): self.tf.setValue(round(v, 1)))); ch.addItem(ln); B.Grip(ch, ln, done=lambda x=ln: x.sigPositionChangeFinished.emit(x))
+                ln = pg.InfiniteLine(math.log10(f0), angle=90, movable=True, pen=pg.mkPen(B.ACC, width=1.6), hoverPen=pg.mkPen(B.ACC, width=3)); ln.sigPositionChangeFinished.connect(lambda x: QtCore.QTimer.singleShot(0, lambda v=10 ** x.value(): self.tf.setValue(round(v, 1)))); ch.addItem(ln); C.Grip(ch, ln, done=lambda x=ln: x.sigPositionChangeFinished.emit(x))
                 y = np.concatenate(ys); hi = y.max(); span.append((f[0], f[-1], 0 if u == "pc" else max(np.nanpercentile(floor, 5) - 6, hi - 70), min(hi * 1.1, 40) if u == "pc" else hi + 5))
                 i = int(np.argmin(np.abs(f - f0))); under = lambda k: "< " + fm(max(nz[k][i] + HM.MARGIN, top[i] - 80), top[i])
                 if f[0] * 0.97 <= f0 <= f[-1] * 1.03:
                     rows.append([s["name"], t("свип", "sweep"), f"{f0:g} " + t("Гц", "Hz"), f"{top[i]:.0f} {d}"] + [fm(L[k][i], top[i]) if HM.heard(L[k], nz[k])[i] else under(k) for k in (2, 3, 4, 5)] + [("" if some[i] else "< ") + f"{y2[i]:.2g} %"])
             r = self.tones.get(s["id"])
             if r:
-                got = True; ch = Chart(d, d); sp.addWidget(ch); f, y = r["f"], r["L"]; q = (f >= 10) & (f <= min(1000, 9 * r["f0"])); ch.curve(f[q], y[q], t("Спектр тона", "Tone spectrum"), B.ACC, 1.4); top = r["peaks"][1]
+                got = True; ch = self.ready(Chart(d, d, key="an.tone", renew=True)); sp.addWidget(ch); f, y = r["f"], r["L"]; q = (f >= 10) & (f <= min(1000, 9 * r["f0"])); ch.curve(f[q], y[q], t("Спектр тона", "Tone spectrum"), B.ACC, 1.4); top = r["peaks"][1]
                 for k, v in r["peaks"].items():
                     if k < 9 and (v > r["noise"] + 6 or k == 1):
                         tx = pg.TextItem(f"{k}×" if k > 1 else f"{r['f0']:.0f}", color=COL.get(k, B.MUTED), anchor=(0.5, 1)); tx.setPos(math.log10(k * r["f0"]), v + 1); ch.addItem(tx)

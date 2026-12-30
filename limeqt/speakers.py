@@ -10,7 +10,8 @@ from PySide6.QtCore import Qt
 from subopt import device, dsp, mains as MM, optimizer as O
 from subopt.i18n import tr
 from . import base as B, hw as H
-from .base import t, label, button, row, check, num, combo, frame, Segments, Chart, DockPage
+from .chart import Chart, param
+from .base import t, label, button, row, check, num, combo, frame, Segments, DockPage
 from .physics import ask
 
 NAMES = {"L": ("Левая", "Left"), "R": ("Правая", "Right"), "C": ("Центр", "Center")}
@@ -49,7 +50,7 @@ class SpeakersPage(DockPage):
         f, a = frame(); self.st.addWidget(f); self.big = label("", "big", True); a.addWidget(self.big); self.todo = label("", None, True); a.addWidget(self.todo); self.view = SceneView(); a.addWidget(self.view, 1); self.lv = label("", "muted", True); a.addWidget(self.lv)
         # --- blend
         f, a = frame(); self.st.addWidget(f); self.kp = label("", "big", True); a.addWidget(self.kp); self.who = Segments([(k, t(*NAMES[k])) for k in "LRC"], "L"); self.who.changed.connect(lambda _k: self.draw()); self.sep = check(t("По отдельности", "Separately"), True, lambda _=0: self.draw()); a.addLayout(row(self.sep, None, self.who))
-        self.ch = Chart(t("дБ", "dB"), t("дБ", "dB")); a.addWidget(self.ch, 1); self.steps = label("", None, True); a.addWidget(self.steps); self.sv = button(t("Сохранить как сценарий", "Save as a scenario"), self.save, "go", t("Поправка сабов добавится к фильтрам, потом загрузите сценарий на «Оптимизации»", "The sub correction is added to the filters; then upload the scenario on Optimization"))
+        self.ch = Chart(t("дБ", "dB"), t("дБ", "dB"), key="spk", smooth=24); self.ch.on_change = self.draw; self.ch.params = lambda _f, _y: [param("sep", t("По отдельности", "Separately"), "check", self.sep.isChecked(), self.sep.setChecked)]; a.addWidget(self.ch, 1); self.steps = label("", None, True); a.addWidget(self.steps); self.sv = button(t("Сохранить как сценарий", "Save as a scenario"), self.save, "go", t("Поправка сабов добавится к фильтрам, потом загрузите сценарий на «Оптимизации»", "The sub correction is added to the filters; then upload the scenario on Optimization"))
         self.chk = button(t("Проверить замером", "Check by measuring"), self.verify, tip=t("Верните в ресивере рабочую частоту раздела, загрузите сценарий и замерьте колонку вместе с сабами", "Restore the working crossover in the receiver, upload the scenario and measure the speaker together with the subs")); a.addLayout(row(self.sv, self.chk, None))
         self.dock(t("Настройки", "Settings"), self.form(), Qt.DockWidgetArea.RightDockWidgetArea, scroll=True); app.job.busy_changed.connect(lambda _b: self.buttons())
 
@@ -171,12 +172,12 @@ class SpeakersPage(DockPage):
         self.ch.reset()
         if not getattr(self, "data", None) or not self.prm:
             return
-        o = self.o(); f, sub, H_ = self.data; k = self.who.value if self.who.value in H_ else next(iter(H_)); S, M = MM.parts(f, sub, H_[k] * np.exp(-2j * np.pi * f * self.prm["shift"].get(k, 0.0) / 1000), o); G = MM.tweak(f, self.prm); y = lambda x: dsp.smooth_db(f, x, 24); a, b = y(S + M), y(S * G + M)
+        o = self.o(); f, sub, H_ = self.data; k = self.who.value if self.who.value in H_ else next(iter(H_)); S, M = MM.parts(f, sub, H_[k] * np.exp(-2j * np.pi * f * self.prm["shift"].get(k, 0.0) / 1000), o); G = MM.tweak(f, self.prm); y = lambda x: self.ch.level(f, x); a, b = y(S + M), y(S * G + M)
         if self.sep.isChecked():
-            self.ch.curve(f, y(S), t("Сабы", "Subs"), B.CURVES[1], 1.4, alpha=0.8); self.ch.curve(f, y(M), t(*NAMES[k]), B.CURVES[0], 1.4, alpha=0.8)
-        self.ch.curve(f, a, t("Вместе сейчас", "Together now"), B.MUTED, 1.8, True); self.ch.curve(f, b, t("Вместе после", "Together after"), B.MAIN, 3.0, z=4); c = self.m(k, "chk"); ys = [a, b]
+            self.ch.curve(f, y(S), t("Сабы", "Subs"), B.CURVES[1], 1.4, alpha=0.8, key="subs"); self.ch.curve(f, y(M), t(*NAMES[k]), B.CURVES[0], 1.4, alpha=0.8, key="spk")
+        self.ch.curve(f, a, t("Вместе сейчас", "Together now"), B.MUTED, 1.8, True, key="before"); self.ch.curve(f, b, t("Вместе после", "Together after"), B.MAIN, 3.0, z=4, key="after"); c = self.m(k, "chk"); ys = [a, b]
         if c is not None:
-            q = dsp.smooth_db(f, dsp.interp_complex(c.freq, c.H, f), 24); q = q - float(np.median(q - b)); self.ch.curve(f, q, t("Проверочный замер", "Verification"), B.ACC, 2.2, z=5); ys.append(q)
+            q = y(dsp.interp_complex(c.freq, c.H, f)); q = q - float(np.median(q - b)); self.ch.curve(f, q, t("Проверочный замер", "Verification"), B.ACC, 2.2, z=5, key="check"); ys.append(q)
         z = np.concatenate(ys); self.ch.view(f[0], f[-1], max(z.min() - 3, z.max() - 45), z.max() + 5)
 
     def save(self):

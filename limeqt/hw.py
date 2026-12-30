@@ -334,7 +334,7 @@ class Job(QtCore.QObject):
                 if self.rig is not None:
                     self.rig.release()          # the subs must not stay muted
             self._end.emit((done, fail), res, err)
-        self.th = threading.Thread(target=run, daemon=True); self.th.start(); self.busy_changed.emit(True); return True
+        self.th = threading.Thread(target=run, daemon=True); self.busy_changed.emit(True); self.th.start(); return True          # first everybody lets go of the microphone
 
     def _finish(self, cb, res, err):
         self._on = False; self.busy_changed.emit(False)
@@ -393,6 +393,8 @@ def store_measurement(app, res, pid, source, near=False):
     m = M.to_measurement(f"m{p._n}", name, fo, H, st, None if near else r.ref_time_s,
                          dict(snr=r.snr_db, units="dB SPL" if rig is not None and rig.has_spl else "dBFS"))
     m.pos, m.source = pid, source
+    if not near and getattr(r, "ref_db", None) is not None:
+        m.meta["ref_db"] = round(r.ref_db, 2)
     if getattr(r, "harm", None):
         h = r.harm; rd = lambda a: [None if not np.isfinite(v) else round(float(v), 1) for v in a]
         m.meta["harm"] = dict(f=[round(float(v), 2) for v in h["f"]], L={str(k): rd(v) for k, v in h["L"].items()}, noise={str(k): rd(v) for k, v in h["noise"].items()})

@@ -73,6 +73,8 @@ The calculation is the same. Only the way the filters reach your equalizer chang
 - Two calibration files: 90° for the seats and 0° for close to the cone. The program picks the right one.
 - Imports REW measurements (text with phase, impulse as WAV) and `.frd`. Positions and subs are recognized from the file names.
 - Checks the files and warns about missing phase, smoothing, a missing timing reference or a cut tail.
+- Shows a running graph of what the microphone hears, with the background noise and overload. Nothing is recorded.
+- Notices when the receiver volume was changed between measurements.
 - Guides you through all the seats in the right order. For every seat you see exactly the measurements that the run will use, and what is still missing.
 - WASAPI exclusive mode on Windows, to bypass the system mixer.
 
@@ -89,8 +91,16 @@ The calculation is the same. Only the way the filters reach your equalizer chang
 - **Importance** of each seat: the sofa can count more than the chair in the corner.
 - **Reliability**: shows what happens to the result if the microphone moves by 5–10 cm.
 - **Do not smear in time**: an option that keeps an all-pass only when it clearly helps.
+- **Filters by hand**: drag the bands with the mouse and see the response of the whole system change at once. Lock what you like and let the program find the rest. The original scenario is never touched.
+- **Causes**: the largest peaks and dips are labelled. You see whether the subs cancel each other there, which can be fixed, or the room does it, which a filter cannot fix.
 - **Phase view** shows where the subs help each other and where they cancel.
 - Every run is kept as a scenario, so you can compare several and upload any of them.
+
+![Editing the filters by hand: the response of the system on the left, the filters on the right](docs/manual.png)
+
+### Charts
+
+All charts work the same way. A right click opens the menu: smoothing, colours, hiding curves, frozen copies for comparison, the difference of two curves, two marks with the distance between them, notes, copying as a picture or as numbers. The hint at the cursor says in plain words what the subs do to each other at that frequency.
 
 ### Where to put the subs
 

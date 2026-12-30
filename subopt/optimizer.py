@@ -192,6 +192,8 @@ def sub_filter(p: dict, c: SubConstraint, f: np.ndarray, fs: float = FS_MODEL, w
 class Problem:
     """Data for a run: H[pos, sub, f] on a logarithmic grid."""
 
+    keep = False            # True: something is locked by the user, so the delays and polarity must not be normalized
+
     def __init__(self, meas_by_pos_sub: dict, pos_ids: list[str], sub_ids: list[str], mlp: str,
                  cons: list[SubConstraint], s: OptSettings, pos_w: dict | None = None):
         if mlp not in pos_ids:
@@ -297,8 +299,8 @@ class Problem:
     def finish(self, x: np.ndarray) -> list[dict]:
         """Search vector → ready settings: for a Generic EQ exactly on the steps of the device."""
         if not self.dev:
-            return with_common(round_params(self.decode(x)), self.common)
-        out = round_params(self.decode(self.snap(x)), fine=True)
+            return with_common(round_params(self.decode(x), keep=self.keep), self.common)
+        out = round_params(self.decode(self.snap(x)), fine=True, keep=self.keep)
         for q in out:
             q["peq"] = [v for v in q["peq"] if abs(v[1]) > 1e-6]      # bands with 0 dB need not be typed in
         return with_common(out, self.common)
@@ -479,11 +481,11 @@ def differential_evolution(cost, lo, hi, generations=400, pop_factor=8, seed=1, 
     return pop[best].copy(), float(fit[best])
 
 
-def round_params(params: list[dict], fine=False) -> list[dict]:
-    """Rounding for the miniDSP; fine: almost no rounding (the step is already set by the device)."""
+def round_params(params: list[dict], fine=False, keep=False) -> list[dict]:
+    """Rounding for the miniDSP; fine: almost no rounding (the step is already set by the device); keep: delays and polarity stay as they are."""
     out = []
-    dmin = min(p["delay_ms"] for p in params)
-    if all(p["invert"] for p in params):      # all subs inverted is the same as none
+    dmin = 0.0 if keep else min(p["delay_ms"] for p in params)
+    if all(p["invert"] for p in params) and not keep:      # all subs inverted is the same as none
         params = [dict(p, invert=False) for p in params]
     nf, ng, nd = (3, 3, 4) if fine else (1, 1, 2)
     for p in params:
@@ -640,11 +642,64 @@ def drop_allpass(prob, params, stop=None):
     return prob, params
 
 
-def reliability(prob, params, n=80):
+def loose(prob: Problem, params):
+    """The same data for settings with any number of filters and outside any limits: (problem, vector)."""
+    q = copy.copy(prob); q.layout = []; x = []; q.dev = None; q.snap = lambda X: X
+    for p in params:
+        q.layout.append((len(x), len(p["allpass"]), len(p["peq"]))); x += [p["delay_ms"], 1.0 if p["invert"] else 0.0, p.get("gain_db", 0.0)] + [v for b in p["allpass"] for v in b] + [v for b in p["peq"] for v in b]
+    q.set_common(common_of(params)); return q, np.array(x, float)
+
+
+def snapped(prob: Problem, params):
+    """Settings made by hand, moved to the nearest steps of a Generic EQ. A miniDSP takes them as they are."""
+    if not prob.dev:
+        return params
+    q = prob.variant([replace(c, n_ap=len(p["allpass"]), n_peq=len(p["peq"])) for c, p in zip(prob.cons, params)]); q.keep = True; q.toggles = {k: True for k in prob.toggles}; q._build_layout()
+    x = np.clip(params_to_x(q, params), q.lo, q.hi); return with_common(round_params(q.decode(q.snap(x)), fine=True, keep=True), common_of(params))
+
+
+def evaluate(prob: Problem, params, near=True) -> dict:
+    """The same figures as after a run, for settings made by hand."""
+    q, x = loose(prob, params); return report(q, q.metrics(x[None]), reliability(q, params, x=x) if near else None)
+
+
+def around(prob: Problem, params, locks):
+    """A search that keeps the locked settings. locks, one per sub: dict(delay, invert, gain: bool, allpass, peq: [bool]).
+    What the user has switched off among "what may change" stays too. The shared PEQ is constant."""
+    s = prob.s; t = prob.toggles; q = copy.copy(prob); q.s = replace(s, n_common=0, use_time=False, use_level=s.use_level and not any(k["gain"] for k in locks)); q.keep = True
+    n = lambda on, have, want: max(have, want) if on else have
+    q.cons = [replace(c, n_ap=n(t["allpass"], len(p["allpass"]), c.n_ap), n_peq=n(t["peq"], len(p["peq"]), c.n_peq)) for c, p in zip(prob.cons, params)]
+    if q.dev:                                   # more bands than the device has: only what is there now
+        q.cons = [replace(c, n_ap=max(len(p["allpass"]), min(c.n_ap, q.dev["n_ap"])), n_peq=max(len(p["peq"]), min(c.n_peq, q.dev["n_peq"]))) for c, p in zip(q.cons, params)]
+    q.toggles = dict(t, allpass=True, peq=True); q._build_layout(); x = params_to_x(q, params); lo, hi = q.lo, q.hi
+
+    def fix(i, k=1):
+        lo[i:i + k] = hi[i:i + k] = x[i:i + k]
+    for (o, nap, npq), p, k in zip(q.layout, params, locks):
+        [fix(o + i) for i, a, b in ((0, "delay", "delay"), (1, "invert", "polarity"), (2, "gain", "gain")) if k[a] or not t[b]]
+        [fix(o + 3 + 2 * i, 2) for i in range(nap) if i < len(p["allpass"]) and (k["allpass"][i] or not t["allpass"])]
+        [fix(o + 3 + 2 * nap + 3 * i, 3) for i in range(npq) if i < len(p["peq"]) and (k["peq"][i] or not t["peq"])]
+    if q.dev:
+        q.snap = device.make_snap(q, q.dev)
+    # a locked boost above the limit is the user's decision: without this the search would cut everything around it to get back under the limit
+    own = [dict(p, gain_db=p["gain_db"] if k["gain"] or not t["gain"] else 0.0, allpass=[], peq=[b for b, z in zip(p["peq"], k["peq"]) if z or not t["peq"]]) for p, k in zip(params, locks)]
+    v, y = loose(prob, own); F = v.metrics(y[None])["FdB"][0]; low = lambda c: q.f < c.noboost_below
+    q.cons = [replace(c, max_boost=max(c.max_boost, float(F[j].max())), noboost_below=0.0 if c.noboost_below and low(c).any() and F[j][low(c)].max() > 0.5 else c.noboost_below) for j, c in enumerate(q.cons)]; return q
+
+
+def fill(prob: Problem, params, locks, **kw) -> dict:
+    """Search for everything that is not locked, starting from what is there now. The limits count from the level at which the locked gains stand:
+    after a run with a target level all subs are shifted together, and that shift is not a boost or a cut."""
+    fixed = [p["gain_db"] for p, k in zip(params, locks) if k["gain"] or not prob.toggles["gain"]]; up = max(fixed) if fixed else 0.0; nd = 3 if prob.dev else 1
+    a = [dict(p, gain_db=p["gain_db"] - up) for p in params]; out = run(around(prob, a, locks), start_params=a, **kw); out["params"] = [dict(p, gain_db=round(p["gain_db"] + up, nd)) for p in out["params"]]
+    out["metrics"] = dict(evaluate(prob, out["params"]), seconds=out["metrics"]["seconds"]); return out
+
+
+def reliability(prob, params, n=80, x=None):
     """How the flatness at the main seat changes when the microphone is put back 5 to 10 cm away or the measurement repeats with small errors.
 
     Every sub gets its own small path change (0.2 ms, about 7 cm) and a smooth level error that grows from 0.4 dB at the bottom to 1 dB at the top."""
-    rng = np.random.default_rng(3); f = prob.f; x = params_to_x(prob, params)[None]; H0 = prob.H; lf = np.log2(f); knots = np.arange(lf[0] - 0.5, lf[-1] + 0.5, 1 / 3); sd = 0.4 + 0.6 * (lf - lf[0]) / max(lf[-1] - lf[0], 1e-6); out = []
+    rng = np.random.default_rng(3); f = prob.f; x = (params_to_x(prob, params) if x is None else x)[None]; H0 = prob.H; lf = np.log2(f); knots = np.arange(lf[0] - 0.5, lf[-1] + 0.5, 1 / 3); sd = 0.4 + 0.6 * (lf - lf[0]) / max(lf[-1] - lf[0], 1e-6); out = []
     Fc, _m = prob._filters(x); S = H0[0] * Fc[0]
     for _ in range(n):
         tot = 0
@@ -769,17 +824,17 @@ def run(prob: Problem, progress=None, stop=None, start_params=None, generations=
     params = best
     if s.use_time and prob.toggles["allpass"]:
         prob, params = drop_allpass(prob, params, stop)
-    tot0 = np.sum(prob.H[0] * prob.hp, 0)
-    base_level = float(np.mean(10 * np.log10(prob.S @ (np.abs(tot0) ** 2) + 1e-20) - prob.T))
-    params, lvl = apply_level(prob, params)
-    m = prob.metrics(params_to_x(prob, params)[None]); base = prob.baseline(); mid = (prob.f >= 40) & (prob.f <= 110)
-    return dict(params=params, stopped=bool(stop is not None and stop()),
-                metrics=dict(flat=float(m["flat"][0]), stsv=float(m["stsv"][0]), eff=float(m["eff"][0]),
-                             base_flat=base["flat"], base_stsv=base["stsv"], base_eff=base["eff"],
-                             levels=[float(m["FdB"][0, j][mid].mean()) for j in range(len(prob.cons))], seconds=round(time.time() - t0, 1),
-                             level_before=base_level, level=lvl["level"], level_target=lvl["level_target"],
-                             level_short=lvl["level_short"], near=reliability(prob, params)),
-                positions=prob.pos_ids)
+    params, lvl = apply_level(prob, params); m = report(prob, prob.metrics(params_to_x(prob, params)[None]), reliability(prob, params), lvl, round(time.time() - t0, 1))
+    return dict(params=params, stopped=bool(stop is not None and stop()), metrics=m, positions=prob.pos_ids)
+
+
+def report(prob, m, near=None, lvl=None, seconds=0.0) -> dict:
+    """Figures of a scenario. m: result of metrics for one candidate."""
+    level = float(np.mean(m["L"][0, 0] - prob.T)); s = prob.s; aim = s.level_db if s.use_level else None
+    lvl = lvl or dict(level=level, level_target=aim, level_short=round(max(0.0, aim - level), 1) if aim is not None else 0.0)
+    tot0 = np.sum(prob.H[0] * prob.hp, 0); base_level = float(np.mean(10 * np.log10(prob.S @ (np.abs(tot0) ** 2) + 1e-20) - prob.T)); base = prob.baseline(); mid = (prob.f >= 40) & (prob.f <= 110)
+    return dict(flat=float(m["flat"][0]), stsv=float(m["stsv"][0]), eff=float(m["eff"][0]), base_flat=base["flat"], base_stsv=base["stsv"], base_eff=base["eff"],
+                levels=[float(m["FdB"][0, j][mid].mean()) for j in range(len(prob.cons))], seconds=seconds, level_before=base_level, level=lvl["level"], level_target=lvl["level_target"], level_short=lvl["level_short"], **({"near": near} if near else {}))
 
 
 def in_band(f, L, s: OptSettings):

@@ -11,7 +11,8 @@ from PySide6.QtCore import Qt
 from subopt import dsp, export as E, optimizer as O
 from subopt.i18n import tr
 from . import base as B, hw as H
-from .base import t, label, button, row, check, combo, frame, Chart, DockPage
+from .chart import Chart
+from .base import t, label, button, row, check, combo, frame, DockPage
 
 FS = ["44100", "48000", "88200", "96000", "176400", "192000"]
 
@@ -61,7 +62,7 @@ class ExportPage(DockPage):
 
     def shot(self, path, title, curves, x0, x1):
         """A chart to a file: the same picture as in the program."""
-        w = W.QWidget(); w.setObjectName("page"); w.resize(1100, 520); l1 = W.QVBoxLayout(w); l1.addWidget(label(title, "h")); ch = Chart(t("дБ", "dB"), t("дБ", "dB")); l1.addWidget(ch, 1); ys = []; leg = []
+        w = W.QWidget(); w.setObjectName("page"); w.resize(1100, 520); l1 = W.QVBoxLayout(w); l1.addWidget(label(title, "h")); ch = Chart(t("дБ", "dB"), t("дБ", "dB"), menu=False, legend=False); l1.addWidget(ch, 1); ys = []; leg = []
         for f, y, n, col, wd, ds in curves:
             ch.curve(f, y, n, col, wd, ds); ys.append(y); leg.append(f"{B.mark(col, ds)} {n}")
         l1.addWidget(label(" &nbsp; ".join(leg))); y = np.concatenate(ys); ch.view(x0, x1, max(y.min() - 3, y.max() - 50), y.max() + 4); w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen); w.show(); W.QApplication.processEvents()
@@ -83,10 +84,10 @@ class ExportPage(DockPage):
             if self.gv["points"].isChecked():
                 for q, parts in pts:
                     ff = f[(f >= max(m.freq[0] for m in parts)) & (f <= min(m.freq[-1] for m in parts))]; cv = [(ff, dsp.smooth_db(ff, O.predict(parts, None, cons, ff, with_hp=False)), t("До", "Before"), B.MUTED, 1.8, True)]
-                    cv += [(ff, dsp.smooth_db(ff, O.predict([m], [prm[j]], [cons[j]], ff)), p.subs[j]["name"], B.CURVES[j % 8], 1.4, False) for j, m in enumerate(parts)] + [(ff, dsp.smooth_db(ff, O.predict(parts, prm, cons, ff)), t("После", "After"), B.MAIN, 3, False)]
+                    cv += [(ff, dsp.smooth_db(ff, O.predict([m], [prm[j]], [cons[j]], ff)), p.subs[j]["name"], B.sub_color(p, j), 1.4, False) for j, m in enumerate(parts)] + [(ff, dsp.smooth_db(ff, O.predict(parts, prm, cons, ff)), t("После", "After"), B.MAIN, 3, False)]
                     out.append(os.path.join(d, f"{base}_{E._clean(q['name'])}.{ext}")); self.shot(out[-1], f"{q['name']} · {s['name']}", cv, ff[0], ff[-1])
             if self.gv["filters"].isChecked():
-                fw = dsp.log_grid(10, 300, 48); out.append(os.path.join(d, f"{base}_filters.{ext}")); self.shot(out[-1], t("Фильтры · ", "Filters · ") + s["name"], [(fw, 20 * np.log10(np.abs(O.sub_filter(dict(prm[j], delay_ms=0.0, invert=False), cons[j], fw)) + 1e-6), x["name"], B.CURVES[j % 8], 2.2, False) for j, x in enumerate(p.subs)], 10, 300)
+                fw = dsp.log_grid(10, 300, 48); out.append(os.path.join(d, f"{base}_filters.{ext}")); self.shot(out[-1], t("Фильтры · ", "Filters · ") + s["name"], [(fw, 20 * np.log10(np.abs(O.sub_filter(dict(prm[j], delay_ms=0.0, invert=False), cons[j], fw)) + 1e-6), x["name"], B.sub_color(p, j), 2.2, False) for j, x in enumerate(p.subs)], 10, 300)
             if self.gv["data"].isChecked():
                 out.append(os.path.join(d, f"{base}_responses.csv")); cols, rows = ["freq_hz"], [f]
                 for q, parts in pts:

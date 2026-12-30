@@ -11,7 +11,9 @@ from PySide6.QtCore import Qt
 from subopt import dsp, feedback as FB, optimizer as O
 from subopt.i18n import tr
 from . import base as B, hw as H
-from .base import t, label, button, row, check, num, combo, frame, Segments, Chart, DockPage, table, fill, LogBox
+from .chart import Chart
+from .live import MicStrip
+from .base import t, label, button, row, check, num, combo, frame, Segments, DockPage, table, fill, LogBox
 
 
 class FeedbackPage(DockPage):
@@ -20,16 +22,16 @@ class FeedbackPage(DockPage):
         c = W.QWidget(); c.setObjectName("page"); v = W.QVBoxLayout(c); v.setContentsMargins(12, 12, 12, 0); v.setSpacing(8)
         self.kind = Segments([("fb", t("Фидбэк", "Feedback")), ("ver", t("Проверка", "Verification"))], "fb"); self.kind.changed.connect(lambda _k: self.refresh()); self.res = label("", "h", True)
         v.addLayout(row(self.kind, None))
-        self.box, a = frame(); v.addWidget(self.box); self.start_cb = combo([]); self.start_cb.setMinimumWidth(230); self.where = combo([t("только главное место", "main seat only"), t("все точки, микрофон переставлять", "all positions, move the microphone")])
-        a.addLayout(row(label(t("Начать с", "Start from"), "muted"), self.start_cb, label(t("Мерить", "Measure"), "muted"), self.where, None, self.mk_go()))
+        self.box, a = frame(); self.strip = MicStrip(app); r = W.QHBoxLayout(); r.setSpacing(8); r.addWidget(self.box, 1); r.addWidget(self.strip, 1); v.addLayout(r); g = W.QGridLayout(); a.addLayout(g); g.setColumnStretch(1, 1); self.start_cb = combo([]); self.start_cb.setMinimumWidth(230); self.where = combo([t("только главное место", "main seat only"), t("все точки, микрофон переставлять", "all positions, move the microphone")])
+        g.addWidget(label(t("Начать с", "Start from"), "muted"), 0, 0); g.addWidget(self.start_cb, 0, 1); g.addWidget(self.mk_go(), 0, 2); g.addWidget(label(t("Мерить", "Measure"), "muted"), 1, 0); g.addWidget(self.where, 1, 1, 1, 2)
         self.it, self.tol, self.gen = num(3, 1, 10, 0, w=80), num(1, 0.2, 5, 1, t(" дБ", " dB"), w=90, tip=t("Насколько замер должен сойтись с прогнозом. Полоса вокруг целевой кривой здесь ни при чём, она задаётся на «Оптимизации».", "How closely the measurement must match the prediction. This is not the band around the target curve; that is set on Optimization.")), num(100, 50, 3000, 0, "", 50, w=90)
         self.tr_ = check(t("Переносить разницу тракта на другие точки", "Apply path differences to other positions"), True, tip=t("Задержка, уровень и полярность от места не зависят, поэтому найденная поправка верна и для остальных точек.", "Delay, level and polarity do not depend on the seat, so the correction holds for the other positions."))
-        a.addLayout(row(label(t("Кругов до", "Rounds up to"), "muted"), self.it, label(t("Совпадение до", "Match within"), "muted"), self.tol, label(t("Поколений", "Generations"), "muted"), self.gen, self.tr_, None))
+        a.addLayout(row(label(t("Кругов до", "Rounds up to"), "muted"), self.it, label(t("Совпадение до", "Match within"), "muted"), self.tol, label(t("Поколений", "Generations"), "muted"), self.gen, None)); a.addWidget(self.tr_)
         self.fold = W.QWidget(); self.fl = label("", "muted"); r = row(label(t("Папка для файлов фильтров:", "Folder for filter files:"), "muted"), self.fl, button(t("Выбрать", "Choose"), self.folder), None); r.setContentsMargins(0, 0, 0, 0); self.fold.setLayout(r); a.addWidget(self.fold)
         self.ver, a = frame(); v.addWidget(self.ver); self.vs, self.vm = combo([], fn=self.compare), combo([], fn=self.compare); self.vs.setMinimumWidth(170); self.vm.setMinimumWidth(230)
         a.addLayout(row(label(t("Сценарий", "Scenario"), "muted"), self.vs, label(t("Контрольный замер", "Verification measurement"), "muted"), self.vm, None, button(t("Сделать замер сейчас", "Measure now"), self.measure, "go")))
         a.addWidget(label(t("Замер всех сабов вместе с загруженными фильтрами. Подойдёт и файл с источником «Проверочный замер». «Все вместе» без фильтров проверяет тайминг.", "All subs together with the filters loaded. A file with the source “Verification” also works. “All together” without filters checks the timing."), "muted", True))
-        v.addWidget(self.res); bx, b = frame(None, (10, 8, 10, 8)); self.title = label("", "h"); self.ch = Chart(t("дБ", "dB"), t("дБ", "dB")); b.addWidget(self.title); b.addWidget(self.ch); v.addWidget(bx, 1); self.setCentralWidget(c)
+        v.addWidget(self.res); bx, b = frame(None, (10, 8, 10, 8)); self.title = label("", "h"); self.ch = Chart(t("дБ", "dB"), t("дБ", "dB"), key="fb", smooth=12); self.ch.on_change = lambda: self.compare() if self.kind.value == "ver" else self.draw_live(); b.addWidget(self.title); b.addWidget(self.ch); v.addWidget(bx, 1); self.setCentralWidget(c)
         self.tab = table([t("Круг", "Round"), t("Сабы, дБ", "Subs, dB"), t("Сумма, дБ", "Sum, dB"), t("Ровность: замер", "Flatness: measured"), t("прогноз", "predicted")]); self.tab.horizontalHeader().setSectionResizeMode(W.QHeaderView.ResizeMode.Stretch)
         w = W.QWidget(); l1 = W.QVBoxLayout(w); l1.setContentsMargins(10, 6, 10, 10); l1.addWidget(self.tab); d1 = self.dock(t("Круги", "Rounds"), w, Qt.DockWidgetArea.BottomDockWidgetArea)
         w = W.QWidget(); l1 = W.QVBoxLayout(w); l1.setContentsMargins(10, 6, 10, 10); self.log = LogBox(); l1.addWidget(self.log); d2 = self.dock(t("Журнал", "Log"), w, Qt.DockWidgetArea.BottomDockWidgetArea)
@@ -47,7 +49,7 @@ class FeedbackPage(DockPage):
             self.app.cfg.hw["fb_folder"] = d; self.app.cfg.save(); self.refresh()
 
     def refresh(self):
-        fb = self.kind.value == "fb"; self.box.setVisible(fb); self.ver.setVisible(not fb); self.fold.setVisible(not H.auto_dsp(self.app)); self.fl.setText(self.app.cfg.hw["fb_folder"] or t("не выбрана", "not set"))
+        fb = self.kind.value == "fb"; self.box.setVisible(fb); self.strip.setVisible(fb and bool(self.app.cfg.hw["enabled"])); self.ver.setVisible(not fb); self.fold.setVisible(not H.auto_dsp(self.app)); self.fl.setText(self.app.cfg.hw["fb_folder"] or t("не выбрана", "not set"))
         n = [x["name"] for x in self.p.scenarios]; k = n.index(self.p.selected) if self.p.selected in n else -1
         self.start_cb.clear(); self.start_cb.addItems([t("Новый расчёт", "New run")] + n); self.start_cb.setCurrentIndex(k + 1)
         st = (self.app.cfg.state.get(self.app.cfg.key()) or {}).get("scenario"); self.vs.clear(); self.vs.addItems(n); self.vs.setCurrentIndex(n.index(st) if st in n and H.auto_dsp(self.app) else max(0, k))
@@ -111,11 +113,11 @@ class FeedbackPage(DockPage):
             if self.kind.value == "fb":
                 self.draw_live()
 
-    def pair(self, f, m, q, name, col, w=1.4):
-        y, z = dsp.smooth_db(f, m, 12), dsp.smooth_db(f, q, 12); sh = float(np.median(y - z)); self.ch.curve(f, y, name, col, w + 0.4, z=3); self.ch.curve(f, z + sh, name + t(" · прогноз", " · predicted"), col if name != t("Все вместе", "All together") else B.ACC, w, True); return y
+    def pair(self, f, m, q, name, col, w=1.4, key="sum"):
+        y, z = self.ch.level(f, m), self.ch.level(f, q); sh = float(np.median(y - z)); self.ch.curve(f, y, name, col, w + 0.4, z=3, key=key); self.ch.curve(f, z + sh, name + t(" · прогноз", " · predicted"), col if key != "sum" else B.ACC, w, True, key=key if key != "sum" else "pred"); return y
 
     def target(self, f, y):
-        s = self.p.settings; T = O.target_curve(f, s); T = T + (s.level_db if s.use_level else float(np.mean(y - T))); self.ch.curve(f, T, t("Цель", "Target"), B.WARN, 1.3, True)
+        s = self.p.settings; T = O.target_curve(f, s); T = T + (s.level_db if s.use_level else float(np.mean(y - T))); self.ch.curve(f, T, t("Цель", "Target"), B.WARN, 1.3, True, key="target")
         if s.tol_show:
             k = (f >= s.f_lo - 1e-6) & (f <= s.f_hi + 1e-6); self.ch.band(f[k], (T - s.tol_db)[k], (T + s.tol_db)[k], B.WARN)
 
@@ -127,7 +129,7 @@ class FeedbackPage(DockPage):
             it, pid = self.cur; self.title.setText(t(f"Круг {it} · {self.app.pos_title(pid)}: замер (сплошная) и прогноз (пунктир)", f"Round {it} · {self.app.pos_title(pid)}: measured (solid) and predicted (dashed)"))
             for i, s in enumerate(self.p.subs):
                 if (pid, s["id"]) in self.live:
-                    ys.append(self.pair(*self.live[(pid, s["id"])], s["name"], B.CURVES[i % 8]))
+                    ys.append(self.pair(*self.live[(pid, s["id"])], s["name"], B.sub_color(self.p, i), key=f"sub:{s['id']}"))
             if (pid, None) in self.live:
                 x = self.live[(pid, None)]; ys.append(self.pair(*x, t("Все вместе", "All together"), B.MAIN, 2.2)); self.target(x[0], ys[-1])
         if ys:
@@ -172,4 +174,4 @@ class FeedbackPage(DockPage):
         st = self.p.settings; f = dsp.log_grid(max(st.f_lo, 15), min(st.f_hi, m.freq[-1]), 48); pr = O.predict(parts, s["params"] if use else None, self.p.cons_list(), f, with_hp=use); me = dsp.interp_complex(m.freq, m.H, f)
         a, b = dsp.smooth_db(f, pr), dsp.smooth_db(f, me); d = b - a; off = float(np.median(d)); rms = float(np.sqrt(np.mean((d - off) ** 2))); ok = rms < 1.5
         self.res.setText(t(f"Расхождение формы {rms:.1f} дБ, сдвиг уровня {off:+.1f} дБ. ", f"Shape differs by {rms:.1f} dB, level by {off:+.1f} dB. ") + (t("Совпадает с прогнозом.", "Matches the prediction.") if ok else t("Не совпадает: проверьте, что загружено, и что условия замера те же.", "No match: check what is loaded and that the conditions are the same."))); self.res.setStyleSheet(f"color: {B.GOOD if ok else B.BAD};")
-        self.ch.curve(f, a + off, t("Прогноз", "Predicted"), B.ACC, 1.8, True); self.ch.curve(f, b, t("Замер", "Measured"), B.MAIN, 2.6, z=4); y = np.concatenate([a + off, b]); self.ch.view(f[0], f[-1], y.min() - 4, y.max() + 4)
+        a, b = self.ch.level(f, pr), self.ch.level(f, me); self.ch.curve(f, a + off, t("Прогноз", "Predicted"), B.ACC, 1.8, True, key="pred"); self.ch.curve(f, b, t("Замер", "Measured"), B.MAIN, 2.6, z=4, key="sum"); y = np.concatenate([a + off, b]); self.ch.view(f[0], f[-1], y.min() - 4, y.max() + 4)

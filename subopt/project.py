@@ -35,6 +35,7 @@ class Project:
         self.history = []              # dict(time, label, data)
         self.trim = {}                 # sub_id -> dB: level matching at the DSP output, added during upload
         self.matched = None            # how the levels were matched: dict(mode, gains, in_dsp)
+        self.notes: dict = {}          # notes on charts: chart → [[Hz, text]]
         self._n = 0
         self.places = None             # trial places for the subs, see places.py; None when not used
         self.mlp_user = False          # the user chose the main seat by hand
@@ -181,7 +182,7 @@ class Project:
                  constraints={k: asdict(v) for k, v in self.constraints.items()},
                  settings=asdict(self.settings), template=self.template,
                  scenarios=self.scenarios, selected=self.selected, profiles=self.profiles, n=self._n, mlp_user=self.mlp_user,
-                 trim=self.trim, matched=self.matched)
+                 trim=self.trim, matched=self.matched, notes={k: v for k, v in self.notes.items() if v})
         if self.places:
             d["places"] = places.to_dict(self.places)
         if with_history:
@@ -202,7 +203,7 @@ class Project:
         p.scenarios = d.get("scenarios", []); p.selected = d.get("selected")
         p.profiles = d.get("profiles", {}); p.history = d.get("history", []); p._n = d.get("n", len(p.measurements))
         p.mlp_user = d.get("mlp_user", False)
-        p.trim = d.get("trim") or {}; p.matched = d.get("matched"); p.places = places.from_dict(d.get("places"))
+        p.trim = d.get("trim") or {}; p.matched = d.get("matched"); p.notes = {k: [list(x) for x in v] for k, v in (d.get("notes") or {}).items()}; p.places = places.from_dict(d.get("places"))
         for sc in p.scenarios:
             for prm in sc["params"]:
                 prm["allpass"] = [tuple(x) for x in prm["allpass"]]

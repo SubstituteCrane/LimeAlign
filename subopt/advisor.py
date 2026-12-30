@@ -118,6 +118,20 @@ def _cut_start(p, mp):
     return []
 
 
+def _volume(p, mp):
+    """The reference chirp always plays at the same level. If at one position it came louder in one sweep than in another, the volume of the receiver was changed between them."""
+    out = []
+    for q in p.positions:
+        got = sorted((m.meta["ref_db"], p.sub(sid)["name"]) for (pid, sid), m in mp.items() if pid == q["id"] and isinstance(m.meta.get("ref_db"), (int, float)))
+        if len(got) > 1 and got[-1][0] - got[0][0] > 2:
+            out.append((got[-1][0] - got[0][0], q["name"], got[0][1], got[-1][1]))
+    if not out:
+        return []
+    d, pn, a, b = max(out); return [_item("warn", t2("Громкость менялась между замерами", "The volume changed between measurements"),
+                                          t2(f"{pn}: опорный сигнал при замере «{b}» пришёл на {d:.1f} дБ громче, чем при замере «{a}». Значит, между ними крутили громкость ресивера или двигали микрофон, и уровни сабов между собой уже неверны. Замерьте сабы в этой точке заново, не трогая громкость.",
+                                             f"{pn}: the reference signal came {d:.1f} dB louder while measuring “{b}” than while measuring “{a}”. So the receiver volume or the microphone was moved in between, and the sub levels no longer match each other. Measure the subs at this position again without touching the volume."))]
+
+
 def _seats(p):
     """Seats that are switched off by their importance."""
     off = [q["name"] for q in p.positions if float(q.get("weight", 1.0)) <= 0]
@@ -151,7 +165,7 @@ def advise(p) -> list[dict]:
         out.append(_item("warn", "Замеры слишком тихие",
                          f"Наименьший запас над шумом — {v:.0f} дБ ({pn}, {sn}). Прибавьте громкость ресивера, чтобы было хотя бы "
                          "30 дБ, и повторите: иначе программа подстраивается под шум."))
-    out += _cut_start(p, mp)
+    out += _cut_start(p, mp) + _volume(p, mp)
     if len(pids) == 1:
         out.append(_item("info", "Замерена только одна точка",
                          "Разброс между местами (STSV) по одной точке не считается. Добавьте хотя бы ещё одну рядом с главным местом."))

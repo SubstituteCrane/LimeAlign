@@ -6,6 +6,7 @@ import math
 import time
 
 import numpy as np
+import pyqtgraph as pg
 from PySide6 import QtCore, QtWidgets as W
 from PySide6.QtCore import Qt
 
@@ -13,7 +14,8 @@ from subopt import audio_io
 from subopt.i18n import tr
 from subopt.spl import SplEngine
 from . import base as B, hw as H
-from .base import t, label, button, row, check, num, combo, frame, Segments, Chart
+from .chart import Chart
+from .base import t, label, button, row, check, num, combo, frame, Segments
 
 
 class Bar(W.QWidget):
@@ -69,16 +71,21 @@ class SplWindow(W.QDialog):
         self.cal_msg = label("", "muted", True); self.cal_msg.setMinimumHeight(34); L.addWidget(self.cal_msg)
         r = W.QVBoxLayout(); r.setSpacing(8); h.addLayout(r, 1)
         c1, a = frame(t("Последняя минута", "Last minute"), (10, 8, 10, 8)); d = t("дБ", "dB")
-        self.hist = Chart("", d, logx=False, xunit=t("с", "s")); a.addWidget(self.hist); r.addWidget(c1, 2)
+        self.hist = Chart("", d, logx=False, xunit=t("с", "s"), key="spl.level"); a.addWidget(self.hist); r.addWidget(c1, 2)
         c2, a = frame(None, (10, 8, 10, 8)); self.rng = Segments([("bass", t("Бас", "Bass")), ("full", t("Весь диапазон", "Full range"))], "bass")
         self.rng.changed.connect(lambda _k: self.view())
-        a.addLayout(row(label(t("Спектр сейчас, полосы 1/12 октавы", "Spectrum now, 1/12-octave bands"), "h"), None, self.rng)); self.spec = Chart("", d); a.addWidget(self.spec); r.addWidget(c2, 3)
+        a.addLayout(row(label(t("Спектр сейчас, полосы 1/12 октавы", "Spectrum now, 1/12-octave bands"), "h"), None, self.rng)); self.spec = Chart("", d, key="spl.spec", marks=False); a.addWidget(self.spec); r.addWidget(c2, 3)
         self.top = check(t("Поверх других окон", "Keep on top"), self.cfg.flags.get("spl_top", True), self.set_top)
         self.dev = label("", "muted"); v.addLayout(row(self.dev, None, self.top))
         self.set_top(self.top.isChecked())
-        self.c_h = self.hist.curve([-60, 0], [0, 0], t("Уровень", "Level"), B.ACC, 2.0); self.c_s = self.spec.curve([10, 20], [0, 0], t("Спектр", "Spectrum"), B.ACC, 2.0)
+        self.c_h = self.hist.curve([-60, 0], [0, 0], t("Уровень", "Level"), B.ACC, 2.0, key="level"); self.c_s = self.spec.curve([10, 20], [0, 0], t("Спектр", "Spectrum"), B.ACC, 2.0, key="spec"); self.hist.on_change = self.spec.on_change = self.recolour
         self.tm = QtCore.QTimer(self, interval=50); self.tm.timeout.connect(self.tick); app.job.busy_changed.connect(self.job_changed)
         self.view()
+
+    def recolour(self):
+        """These two curves are updated in place many times a second: the look is applied to them directly."""
+        for ch, c, k in ((self.hist, self.c_h, "level"), (self.spec, self.c_s, "spec")):
+            c.setPen(pg.mkPen(ch.colour(k, B.ACC), width=2.0)); ch.drawn[0]["color"] = ch.colour(k, B.ACC)
 
     # ---- microphone
     def set_top(self, on):
@@ -95,7 +102,7 @@ class SplWindow(W.QDialog):
             self.open_mic()
 
     def open_mic(self):
-        self.close_mic(); hw = self.cfg.hw; self.gate.setVisible(not hw["enabled"]); self.body.setVisible(bool(hw["enabled"]))
+        self.app.ear.close(); self.app.ear.wait = time.time() + 0.5; self.close_mic(); hw = self.cfg.hw; self.gate.setVisible(not hw["enabled"]); self.body.setVisible(bool(hw["enabled"]))
         if not hw["enabled"]:
             return
         self.cal = H.load_cal(hw); self.off, self.how = H.mic_offset(self.cfg, self.cal); self.err = ""
@@ -176,6 +183,8 @@ class SplWindow(W.QDialog):
             if self.stream is not None:
                 xs.append(self.stream.read())
             x = np.concatenate(xs) if xs else np.zeros(0)
+        if len(x) and not (self.app.job.busy() and self.app.job.mic) and self.stream != "sim":          # the strips on the pages listen to the same microphone
+            self.app.ear.feed(x, self.eng.fs)
         if not len(x) or not self.eng.push(x):
             return
         r = self.eng.read(self.w8, self.tau)
@@ -191,8 +200,8 @@ class SplWindow(W.QDialog):
         if self.k % 2 == 0:
             a, b = self.eng.history(self.w8, self.tau)
             if len(a) > 1:
-                self.c_h.setData(a, b); self.hist.lines[0] = (self.hist.lines[0][0], a, b, B.ACC)
-            f, y = self.eng.spectrum(); self.c_s.setData(np.log10(f), y); self.spec.lines[0] = (self.spec.lines[0][0], f, y, B.ACC)
+                self.c_h.setData(a, b); self.hist.lines[0] = (self.hist.lines[0][0], a, b, self.hist.drawn[0]["color"])
+            f, y = self.eng.spectrum(); self.c_s.setData(np.log10(f), y); self.spec.lines[0] = (self.spec.lines[0][0], f, y, self.spec.drawn[0]["color"])
 
     def calibrate(self):
         if self.eng is None:

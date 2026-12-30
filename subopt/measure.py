@@ -200,6 +200,7 @@ class Result:
     notes: list
     lat: dict = field(default_factory=dict)     # tag -> arrival delay of the sweep, s
     late_s: float | None = None                 # how late the lead tone was heard (heard_after)
+    ref_db: float | None = None                 # how loud the reference chirp came, dB: the same position must give the same number
     harm: dict | None = None                    # harmonics from the sweep (harmonics.track), dB SPL or dBFS
 
 
@@ -218,7 +219,7 @@ def analyze(rec: np.ndarray, plan: Plan, st: SweepSettings, cal=None) -> Result:
     noise = 20 * np.log10(np.sqrt(np.mean(pre ** 2)) + 1e-12)
     if peak > -1.0:
         notes.append("перегруз входа: пик записи выше −1 dBFS — уменьшите уровень")
-    t_ref = None
+    t_ref = ref_db = None
     ref = [s for s in plan.segments if s.kind == "ref"]
     if ref:
         rn = min(n_fft, 1 << int(np.ceil(np.log2(len(ref[0].signal) + fs))))
@@ -229,6 +230,8 @@ def analyze(rec: np.ndarray, plan: Plan, st: SweepSettings, cal=None) -> Result:
         if t_ref > 0.5 * rn / fs or sharp < 12:
             notes.append("опорный сигнал не найден — проверьте канал опоры")
             t_ref = None
+        else:
+            ref_db = float(20 * np.log10(amp + 1e-12))
     fo = out_grid()
     out = {}; lat = {}; late = None; lead = next((s for s in plan.segments if s.kind == "lead"), None)
     sig_rms = []
@@ -253,7 +256,7 @@ def analyze(rec: np.ndarray, plan: Plan, st: SweepSettings, cal=None) -> Result:
     snr = (min(sig_rms) - noise) if sig_rms else 0.0
     if sig_rms and snr < 25:
         notes.append(f"низкий запас над шумом ({snr:.0f} дБ) — увеличьте уровень или уберите шум")
-    return Result(out, t_ref, float(peak), float(noise), float(snr), notes, lat, late)
+    return Result(out, t_ref, float(peak), float(noise), float(snr), notes, lat, late, ref_db)
 
 
 def spl_offset(st: SweepSettings, cal=None):

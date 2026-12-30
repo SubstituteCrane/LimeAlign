@@ -108,7 +108,7 @@ class SoundCard:
         st = dict(i=0, o=0, err=None)
         ch = self.in_channel
 
-        acc = dict(n=0, e=0.0)
+        acc = dict(n=0, e=0.0, k=0.0)
         blk = max(1, int(0.05 * fs))
 
         def cb_in(indata, frames, _t, status):
@@ -116,9 +116,9 @@ class SoundCard:
             if k > 0:
                 rec[i:i + k] = indata[:k, ch]
             _tap(indata[:, ch].copy(), fs)
-            acc["e"] += float(np.sum(indata[:, ch].astype(np.float64) ** 2)); acc["n"] += frames
+            acc["e"] += float(np.sum(indata[:, ch].astype(np.float64) ** 2)); acc["n"] += frames; acc["k"] = max(acc["k"], float(np.abs(indata[:, ch]).max()) if frames else 0.0)
             if acc["n"] >= blk:
-                METER.push(10 * np.log10(acc["e"] / acc["n"] + 1e-14)); acc["n"] = 0; acc["e"] = 0.0
+                METER.push(10 * np.log10(acc["e"] / acc["n"] + 1e-14), peak=20 * np.log10(acc["k"] + 1e-9)); acc.update(n=0, e=0.0, k=0.0)
             st["i"] = i + frames
             if status and status.input_overflow:
                 st["err"] = "переполнение входного буфера (пропущены отсчёты)"
@@ -250,42 +250,6 @@ class Generator:
             self.stream = None
 
 
-class Monitor:
-    """A permanent microphone level indicator (only with the Monitor button). Records nothing."""
-
-    def __init__(self):
-        self.stream = None
-
-    def start(self, in_dev, channel=0, fs=48000):
-        sd = _sd()
-        self.stop()
-        acc = dict(n=0, e=0.0)
-        blk = int(0.05 * fs)
-
-        def cb(indata, frames, _t, _status):
-            acc["e"] += float(np.sum(indata[:, channel].astype(np.float64) ** 2)); acc["n"] += frames
-            if acc["n"] >= blk:
-                METER.push(10 * np.log10(acc["e"] / acc["n"] + 1e-14)); acc["n"] = 0; acc["e"] = 0.0
-        try:
-            self.stream = sd.InputStream(device=in_dev, channels=channel + 1, samplerate=fs, dtype="float32", callback=cb)
-            self.stream.start()
-        except Exception as e:      # noqa: BLE001
-            self.stream = None
-            raise AudioError(f"ошибка звуковой карты: {e}") from e
-
-    def stop(self):
-        if self.stream is not None:
-            try:
-                self.stream.stop(); self.stream.close()
-            except Exception:       # noqa: BLE001
-                pass
-            self.stream = None
-
-    @property
-    def running(self):
-        return self.stream is not None
-
-
 # ---------------------------------------------------------------- simulator
 class SimRoom:
     """A room "inside the computer": output channel → (miniDSP) → sub → microphone.
@@ -337,10 +301,10 @@ class SimRoom:
         y = np.fft.irfft(Y, N)[:n]
         y += self.rng.standard_normal(n) * 10 ** (self.noise / 20)
         # level indicator: "play" the recording into the past as if it went in real time
-        blk = int(0.05 * fs); nb = n // blk; now = time.time()
+        blk = int(0.05 * fs); nb = n // blk; now = time.time(); METER.cut(now - nb * 0.05 / 8)
         for b in range(0, nb, 2):
             seg = y[b * blk:(b + 1) * blk]
-            METER.push(10 * np.log10(np.mean(seg ** 2) + 1e-14), now - (nb - b) * 0.05 / 8)
+            METER.block(seg, now - (nb - b) * 0.05 / 8)
         _tap(y, fs)
         self.progress = 1.0
         return y.astype(np.float32)

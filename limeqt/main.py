@@ -14,7 +14,7 @@ import subopt.i18n as I18
 from subopt import device
 from subopt.i18n import tr
 from subopt.project import Project
-from . import base as B, hw as H
+from . import base as B, chart as C, hw as H
 from .analysis import AnalysisPage
 from .base import t, label, button, row, Lime
 from .export import ExportPage
@@ -22,6 +22,7 @@ from .fb import FeedbackPage
 from .generator import GeneratorWindow
 from .guide import AdvicePanel, HelpPage
 from .hardware import HardwarePage
+from .live import Ear
 from .meas import MeasPage
 from .mic import MicPage
 from .opt import OptPage
@@ -35,7 +36,7 @@ MASK = "Lime Align (*.limealign *.sublime *.subopt)"
 
 class Main(W.QMainWindow):
     def __init__(self, cfg, project=None, page="meas", path="", dirty=False):
-        super().__init__(); self.cfg = cfg; self.project = self.default_names(project or self.blank()); self.path = path; self.dirty = dirty; self.job = H.Job(self); self.cur = None; self.stale = set(); self.splw = self.genw = self.placew = None; self.replacing = False; self.t_end = 0
+        super().__init__(); self.cfg = cfg; self.project = self.default_names(project or self.blank()); self.path = path; self.dirty = dirty; self.job = H.Job(self); self.cur = None; self.stale = set(); self.splw = self.genw = self.placew = None; self.hook_charts(); self.ear = Ear(self); self.replacing = False; self.t_end = 0
         self.resize(1360, 820); self.setMinimumSize(1110, 560); root = W.QWidget(); root.setObjectName("page"); self.setCentralWidget(root); v = W.QVBoxLayout(root); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0)
         bar = W.QWidget(); bar.setObjectName("bar"); bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground); h = W.QHBoxLayout(bar); h.setContentsMargins(12, 0, 10, 0); h.setSpacing(0); self.lime = Lime(); h.addWidget(self.lime); h.addSpacing(6); self.brand = label(B.APP, "brand"); h.addWidget(self.brand); h.addSpacing(10)
         self.stack = W.QStackedWidget(); self.pages = {}; self.nav = {}; g = self.grp = W.QButtonGroup(self)
@@ -52,7 +53,7 @@ class Main(W.QMainWindow):
         foot = W.QWidget(); foot.setObjectName("foot"); foot.setAttribute(Qt.WidgetAttribute.WA_StyledBackground); self.status = label("", "muted"); self.status.setMinimumWidth(60); self.status.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Preferred); self.prog = W.QProgressBar(); self.prog.setTextVisible(False); self.prog.setFixedSize(130, 6); self.stop_b = button(t("Остановить", "Stop"), self.stop); lang = self.lang = B.Combo(); lang.addItems(["Русский", "English"]); lang.setCurrentIndex(B.LANG == "en"); lang.activated.connect(self.set_lang); dark = B.THEME == "dark"
         th = self.theme_btn = button("", self.set_theme, tip=t("Светлая тема", "Light theme") if dark else t("Тёмная тема", "Dark theme")); th.setIcon(QtGui.QIcon(f"{B.IMG}/{'sun' if dark else 'moon'}.svg")); th.setIconSize(QtCore.QSize(18, 18)); th.setAccessibleName(t("Сменить тему", "Switch theme"))
         self.pn = W.QPushButton(t("Панели", "Panels")); self.pn.setToolTip(t("Показать закрытую панель или вернуть всё на место", "Show a closed panel or put everything back")); self.pn_menu = W.QMenu(self); self.pn.setMenu(self.pn_menu); self.pn_menu.aboutToShow.connect(self.fill_panels)
-        fr = row(self.status, self.prog, self.stop_b, label(B.VERSION, "muted"), self.pn, button("F11", self.full, tip=t("Во весь экран", "Full screen")), th, lang); fr.setStretch(0, 1); fr.setContentsMargins(14, 5, 12, 5); foot.setLayout(fr); v.addWidget(foot)
+        fr = row(self.status, self.prog, self.stop_b, label(B.VERSION, "muted"), self.pn, button(t("Полный экран", "Full screen"), self.full, tip=t("Во весь экран и обратно. С клавиатуры — F11; на ноутбуках часто Fn + F11.", "Full screen and back. On the keyboard: F11; on laptops often Fn + F11.")), th, lang); fr.setStretch(0, 1); fr.setContentsMargins(14, 5, 12, 5); foot.setLayout(fr); v.addWidget(foot)
         self.key("F11", self.full); self.key("Ctrl+S", self.save); self.key("Ctrl+O", self.open); self.state = {k: x.saveState() for k, x in self.pages.items()}
         j = self.job; j.busy_changed.connect(self.busy_changed); j.statused.connect(self.job_status); j.progressed.connect(self.job_progress); self.advice.counted.connect(self.count)
         self.auto = QtCore.QTimer(self, interval=120_000); self.auto.timeout.connect(self.autosave); self.auto.start(); self.tick = QtCore.QTimer(self, interval=100); self.tick.timeout.connect(self.job_tick); self.busy_changed(False); H.sync_zero(self); self.refresh_all(); self.show_page(page); self.stack.setFocusPolicy(Qt.FocusPolicy.StrongFocus); self.stack.setFocus()
@@ -68,6 +69,23 @@ class Main(W.QMainWindow):
         if self.cfg.own_eq:
             p.settings.device = dict(device.DEFAULT, enabled=True)
         return p
+
+    # ---- charts
+    def hook_charts(self):
+        """What charts keep outside themselves: their look in the settings file, colours of subs and notes in the project."""
+        C.STORE = self.cfg.flags.setdefault("charts", {}); old = self.cfg.flags.pop("curves_off", None)
+        if old:                                  # beta 16 kept the hidden curves of the impulse here
+            C.STORE.setdefault("an.time", {})["off"] = [k if k == "sum" else "sub:" + k for k in old]
+        C.HOOK.update(save=self.cfg.save, sub=self.sub_colour, notes=lambda k: self.project.notes.setdefault(k, []), touch=self.touch)
+
+    def sub_colour(self, sid, color):
+        """The colour of a sub belongs to the project: it changes on all pages at once."""
+        s = self.project.sub(sid)
+        if s:
+            s.pop("own_color", None)
+            if color:
+                s["own_color"] = color
+            self.dirty = True; QtCore.QTimer.singleShot(0, self.refresh_all)
 
     # ---- pages
     def show_page(self, k, fresh=False):
@@ -325,7 +343,7 @@ class Main(W.QMainWindow):
 
     def rebuild(self):
         """A new window in the same place: language and colours are needed by all elements at once."""
-        self.cfg.save(); shown = [k for k in ("splw", "genw") if getattr(self, k) is not None and getattr(self, k).isVisible()]; [getattr(self, k).close() for k in ("splw", "genw", "placew") if getattr(self, k) is not None]
+        self.pages["opt"].manual(False); self.cfg.save(); shown = [k for k in ("splw", "genw") if getattr(self, k) is not None and getattr(self, k).isVisible()]; [getattr(self, k).close() for k in ("splw", "genw", "placew") if getattr(self, k) is not None]
         w = Main(self.cfg, self.project, self.cur, self.path, self.dirty); w.setGeometry(self.geometry()); w.showFullScreen() if self.isFullScreen() else w.showMaximized() if self.isMaximized() else w.show()
         for k, x in self.pages.items():
             w.pages[k].put_back(x.saveState())
@@ -345,7 +363,7 @@ class Main(W.QMainWindow):
             end = time.time() + 12              # the subs must have time to be switched back on
             while th is not None and th.is_alive() and time.time() < end:
                 W.QApplication.processEvents(); time.sleep(0.05)
-        [w.close() for w in (self.splw, self.genw, self.placew) if w is not None]; super().closeEvent(e)
+        self.ear.tm.stop(); self.ear.close(); [w.close() for w in (self.splw, self.genw, self.placew) if w is not None]; super().closeEvent(e)
 
 
 def demo():

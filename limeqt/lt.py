@@ -8,7 +8,8 @@ from PySide6 import QtWidgets as W
 
 from subopt import device, dsp, optimizer as O, profile as PF
 from . import base as B, hw as H
-from .base import t, label, button, row, check, num, combo, Segments, Chart
+from .chart import Chart
+from .base import t, label, button, row, check, num, combo, Segments
 
 QP = (0.71, 0.58, 0.5)
 
@@ -26,7 +27,7 @@ class LtDialog(W.QDialog):
         v.addLayout(row(label(t("Играть вниз до", "Extend down to"), "muted"), None, self.fp)); v.addLayout(row(label(t("Это подъём внизу на", "Boost at the bottom"), "muted"), None, self.up)); v.addWidget(self.ch_); self.rq = W.QWidget(); r = row(label("Q", "muted"), None, self.qp); self.rq.setLayout(r); v.addWidget(self.rq)
         v.addWidget(label(t("Защита", "Protection"), "h")); self.hp = num(self.c.subsonic_hz or round(now[2] * 0.7, 0), 0, 60, 1, hz, 1); v.addLayout(row(label(t("Сабсоник, 0 — нет", "Subsonic, 0 = none"), "muted"), None, self.hp))
         self.room = check(t("Запас от цифрового перегруза", "Headroom against digital clipping"), p.settings.room_db, lambda _=0: self.draw(), t("Все сабы станут тише на величину подъёма, иначе громкий бас упрётся в цифровой предел. Общую громкость сабов потом поднимите в ресивере или на усилителях.", "All subs get quieter by the boost, otherwise loud bass hits the digital limit. Raise the overall sub level in the receiver or on the amplifiers afterwards.")); v.addWidget(self.room)
-        self.info = label("", None, True); v.addWidget(self.info); v.addStretch(1); self.help = button("?", lambda: (self.reject(), app.show_physics("box")), tip=t("Закрытый, фазоинвертор и Linkwitz transform: статья в «Помощи»", "Sealed, ported and the Linkwitz transform: an article in Help")); self.help.setFixedWidth(30); self.ok = button(t("Применить", "Apply"), self.save, "go"); v.addLayout(row(self.ok, button(t("Отмена", "Cancel"), self.reject), None, self.help)); self.ch = Chart(t("дБ", "dB"), t("дБ", "dB")); h.addWidget(self.ch, 1)
+        self.info = label("", None, True); v.addWidget(self.info); v.addStretch(1); self.help = button("?", lambda: (self.reject(), app.show_physics("box")), tip=t("Закрытый, фазоинвертор и Linkwitz transform: статья в «Помощи»", "Sealed, ported and the Linkwitz transform: an article in Help")); self.help.setFixedWidth(30); self.ok = button(t("Применить", "Apply"), self.save, "go"); v.addLayout(row(self.ok, button(t("Отмена", "Cancel"), self.reject), None, self.help)); self.ch = Chart(t("дБ", "dB"), t("дБ", "dB"), key="lt", marks=False); self.ch.on_change = self.draw; h.addWidget(self.ch, 1)
         self.fp.valueChanged.connect(lambda _v: self.sync("fp")); self.up.valueChanged.connect(lambda _v: self.sync("up")); self.f0.valueChanged.connect(lambda _v: self.sync("f0"))
         for x in (self.q0, self.qp):
             x.valueChanged.connect(lambda _v: self.draw())

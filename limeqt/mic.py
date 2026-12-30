@@ -9,7 +9,9 @@ from PySide6.QtCore import Qt
 from subopt import dsp, measure as M, profile as PF
 from subopt.i18n import tr
 from . import base as B, hw as H
-from .base import t, label, button, row, check, combo, frame, Segments, Chart, DockPage, clear_layout, LogBox
+from .chart import Chart
+from .live import MicStrip
+from .base import t, label, button, row, check, combo, frame, Segments, DockPage, clear_layout, LogBox
 from .physics import ask
 
 
@@ -22,19 +24,19 @@ class MicPage(DockPage):
                         button(t("Проверить уровень", "Check level"), self.level, tip=t("Короткий шум на уровне свипа: хватает ли громкости и нет ли перегруза", "A short noise at sweep level: is it loud enough, is there overload")),
                         button(t("Замер шума", "Measure noise"), self.noise, tip=t("Замер тишины: насколько сабы громче фона", "Records silence: how far the subs are above the background"))))
         self.off, o = frame(); o.addLayout(row(label(t("Доступ к микрофону и miniDSP выключен.", "Microphone and miniDSP access is off.")), None, button(t("Открыть «Оборудование»", "Open Hardware"), lambda: app.show_page("hw"), "go"))); v.addWidget(self.off)
-        self.meas, m = frame(); v.addWidget(self.meas)
+        self.meas, m = frame(); self.strip = MicStrip(app); r = W.QHBoxLayout(); r.setSpacing(8); r.addWidget(self.meas, 1); r.addWidget(self.strip, 1); v.addLayout(r)
         self.pos = combo([]); self.pos.setMinimumWidth(130); self.pos.currentIndexChanged.connect(lambda _i: self.moved())
-        m.addLayout(row(label(t("Микрофон стоит:", "Microphone at:"), "muted"), self.pos, button(t("Новая точка", "New position"), self.new_pos), None, self.order_lbl())); self.btns = W.QHBoxLayout(); m.addLayout(self.btns)
+        m.addLayout(row(label(t("Микрофон стоит:", "Microphone at:"), "muted"), self.pos, button(t("Новая точка", "New position"), self.new_pos), None)); self.btns = W.QVBoxLayout(); self.btns.setSpacing(6); m.addLayout(self.btns); m.addWidget(self.order_lbl()); m.addStretch(1)
         self.near, n = frame(); v.addWidget(self.near)
         n.addWidget(label(t("Микрофон в 2 см от центра диффузора, потом у края порта. По провалу у диффузора программа найдёт настройку порта и поставит безопасные пределы.",
                             "Microphone 2 cm from the cone center, then at the port edge. The program finds the port tuning from the cone dip and sets safe limits."), "muted", True)); self.nf = W.QGridLayout(); n.addLayout(self.nf)
         self.res = label("", "h", True); v.addWidget(self.res)
-        box, b = frame(None, (10, 8, 10, 8)); self.ch = Chart(t("дБ", "dB"), t("дБ", "dB")); b.addWidget(self.ch); v.addWidget(box, 1); self.setCentralWidget(c)
+        box, b = frame(None, (10, 8, 10, 8)); self.ch = Chart(t("дБ", "dB"), t("дБ", "dB"), key="mic", smooth=12); self.ch.on_change = self.draw; b.addWidget(self.ch); v.addWidget(box, 1); self.setCentralWidget(c)
         w = W.QWidget(); l1 = W.QVBoxLayout(w); l1.setContentsMargins(10, 6, 10, 10); self.log = LogBox(); l1.addWidget(self.log); d = self.dock(t("Журнал", "Log"), w, Qt.DockWidgetArea.BottomDockWidgetArea)
         self.resizeDocks([d], [130], Qt.Orientation.Vertical); app.job.logged.connect(self.log.add)
 
     def order_lbl(self):
-        self.order = label("", "muted"); return self.order
+        self.order = label("", "muted", True); return self.order
 
     def pid(self):
         if not self.p.positions:
@@ -66,17 +68,19 @@ class MicPage(DockPage):
 
     def refresh(self):
         p = self.p; on = self.app.cfg.hw["enabled"]; near = self.kind.value == "near"; auto = H.auto_dsp(self.app)
-        self.off.setVisible(not on); self.meas.setVisible(on and not near); self.near.setVisible(near); i = self.pos.currentIndex(); self.pos.blockSignals(True); self.pos.clear(); self.pos.addItems([self.app.pos_title(q["id"]) for q in p.positions])
+        self.off.setVisible(not on); self.meas.setVisible(on and not near); self.near.setVisible(near); self.strip.setVisible(bool(on)); self.order.setVisible(len(p.positions) > 1); i = self.pos.currentIndex(); self.pos.blockSignals(True); self.pos.clear(); self.pos.addItems([self.app.pos_title(q["id"]) for q in p.positions])
         ids = [q["id"] for q in p.positions]; self.pos.setCurrentIndex(i if 0 <= i < len(ids) else (ids.index(p.mlp_id()) if p.mlp_id() in ids else 0)); self.pos.blockSignals(False)
         self.order.setText(t("Главное место меряйте последним и больше не трогайте микрофон.", "Measure the main seat last and leave the microphone there.") if len(ids) > 1 else "")
-        clear_layout(self.btns)
+        clear_layout(self.btns); top, low = W.QHBoxLayout(), W.QHBoxLayout()
         if auto:
-            self.btns.addWidget(button(t("Все сабы по очереди", "All subs in turn"), lambda: self.sequence([self.pid()]), "go", t("Каждый саб отдельно, затем все вместе. Лишние выключаются сами.", "Each sub alone, then all together. The rest are muted automatically.")))
+            self.btns.addLayout(top); top.addWidget(button(t("Все сабы по очереди", "All subs in turn"), lambda: self.sequence([self.pid()]), "go", t("Каждый саб отдельно, затем все вместе. Лишние выключаются сами.", "Each sub alone, then all together. The rest are muted automatically.")))
             if len(ids) > 1:
-                self.btns.addWidget(button(t("Обойти все точки", "Go through all positions"), self.tour, tip=t("Программа ведёт по точкам: сначала побочные, главное место последним", "The program guides you: side positions first, the main seat last")))
+                top.addWidget(button(t("Обойти все точки", "Go through all positions"), self.tour, tip=t("Программа ведёт по точкам: сначала побочные, главное место последним", "The program guides you: side positions first, the main seat last")))
+            top.addStretch(1)
+        self.btns.addLayout(low)
         for s in p.subs:
-            self.btns.addWidget(button(s["name"], lambda s=s: self.one(f"sub:{s['id']}", s["id"])))
-        self.btns.addWidget(button(t("Все вместе", "All together"), lambda: self.one("sum", None))); self.btns.addStretch(1)
+            low.addWidget(button(s["name"], lambda s=s: self.one(f"sub:{s['id']}", s["id"])))
+        low.addWidget(button(t("Все вместе", "All together"), lambda: self.one("sum", None))); low.addStretch(1)
         clear_layout(self.nf)
         for r, s in enumerate(p.subs):
             pr = p.profiles.get(s["id"]) or {}; self.nf.addWidget(label(s["name"]), r, 0)
@@ -203,20 +207,20 @@ class MicPage(DockPage):
             for j, s in enumerate(p.subs):
                 for m, d in zip(self.near_files(s["id"]), (False, True)):
                     if m:
-                        ms.append((m, s["name"] + (t(" · порт", " · port") if d else t(" · диффузор", " · cone")), B.CURVES[j % 8], d))
+                        ms.append((m, s["name"] + (t(" · порт", " · port") if d else t(" · диффузор", " · cone")), B.sub_color(p, j), d, f"sub:{s['id']}"))
                 fb = (p.profiles.get(s["id"]) or {}).get("fb")
                 if fb:
-                    ch.addItem(pg.InfiniteLine(np.log10(fb), angle=90, pen=pg.mkPen(B.CURVES[j % 8], style=Qt.PenStyle.DotLine)))
+                    ch.addItem(pg.InfiniteLine(np.log10(fb), angle=90, pen=pg.mkPen(B.sub_color(p, j), style=Qt.PenStyle.DotLine)))
         elif p.positions:
             pid = p.positions[max(0, self.pos.currentIndex())]["id"]
             for j, s in enumerate(p.subs):
                 m = p.find(pid, f"sub:{s['id']}")
                 if m:
-                    ms.append((m, s["name"], B.CURVES[j % 8], False))
+                    ms.append((m, s["name"], B.sub_color(p, j), False, f"sub:{s['id']}"))
             m = p.find(pid, "sum"); n = next((x for x in reversed(p.measurements) if x.source == "noise" and x.pos == pid), None)
-            ms += [(m, t("Все вместе, только для проверки", "All together, only a check"), B.MUTED, True)] if m else []; ms += [(n, t("Шум", "Noise"), B.CURVES[4], True)] if n else []
+            ms += [(m, t("Все вместе, только для проверки", "All together, only a check"), B.MUTED, True, "sum")] if m else []; ms += [(n, t("Шум", "Noise"), B.CURVES[4], True, "noise")] if n else []
         ys = []
-        for m, name, col, d in ms:
-            f = dsp.log_grid(max(10, m.freq[0]), min(300, m.freq[-1]), 48); y = dsp.smooth_db(f, dsp.interp_complex(m.freq, m.H, f), 12); ch.curve(f, y, name, col, 1.3 if d and self.kind.value != "near" else 2.2, d, 0.7 if d and self.kind.value != "near" else 1.0); ys.append(y)
+        for m, name, col, d, key in ms:
+            f = dsp.log_grid(max(10, m.freq[0]), min(300, m.freq[-1]), 48); ys.append(ch.response(f, dsp.interp_complex(m.freq, m.H, f), name, col, 1.3 if d and self.kind.value != "near" else 2.2, d, 0.7 if d and self.kind.value != "near" else 1.0, key=key))
         if ys:
             a = np.concatenate(ys); ch.view(10, 200, max(np.percentile(a, 2) - 4, a.max() - 70), a.max() + 4)
