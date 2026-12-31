@@ -24,6 +24,7 @@ RUN = {}                        # chart key -> frozen curves, marks and the diff
 HOOK = dict(save=lambda: None, sub=lambda _id, _c: None, notes=lambda _k: [], touch=lambda: None)
 SPAN = 50.0                     # dB, height of the fixed scale
 SMOOTH = (48, 24, 12, 6, 3)
+REACH = (0.0, math.log10(40000))          # log10 Hz: no frequency chart can be zoomed or moved beyond 1 Hz to 40 kHz
 
 
 def param(key, name, kind, value=None, set=None, **k):          # noqa: A002 — the word is right here
@@ -35,20 +36,24 @@ def param(key, name, kind, value=None, set=None, **k):          # noqa: A002 —
 class HzAxis(pg.AxisItem):
     """Logarithmic frequency axis with the usual marks; adds intermediate ones when zoomed in."""
     MAJOR = (10, 15, 20, 30, 40, 50, 60, 80, 100, 120, 150, 200, 300)
+    FAR = (1, 2, 5, 500, 1000, 2000, 5000, 10000, 20000, 40000)          # only when the view goes far beyond the usual one
 
     def tickValues(self, a, b, size):
-        x = [math.log10(v) for v in self.MAJOR]; major = []; wide = 27 * (b - a) / max(size, 1)          # room for one number
+        a, b = max(a, REACH[0]), min(b, REACH[1])
+        x = [math.log10(v) for v in self.MAJOR + (self.FAR if a < 0.9 or b > 3.1 else ())]; major = []; wide = 27 * (b - a) / max(size, 1)          # room for one number
         for v in sorted((v for v in x if a <= v <= b), key=lambda v: round(10 ** v) not in (20, 50, 100, 200)):
             if all(abs(v - m) >= wide for m in major):
                 major.append(v)
         major.sort()
         lo, hi = 10 ** a, 10 ** b
         step = next((s for s in (0.5, 1, 2, 5, 10) if (hi - lo) / s < 16), 20)
+        if hi - lo > 1000:                          # the number of marks must not grow with the range: it used to hang the program
+            step = next(s for s in (100, 200, 500, 1000, 2000, 5000, 10000) if (hi - lo) / s < 16)
         minor = [math.log10(v) for v in np.arange(math.ceil(lo / step) * step, hi, step) if v > 0] if len(major) < 4 else []
         return [(1, major), (0.5, [m for m in minor if all(abs(m - k) > wide for k in major)])]
 
     def tickStrings(self, values, _scale, _spacing):
-        return [f"{10 ** v:.4g}" for v in values]
+        return [f"{10 ** v:.4g}" if v < 3.999 else f"{10 ** v / 1000:.4g}k" for v in values]
 
 
 class Legend(W.QWidget):
@@ -131,22 +136,21 @@ class Chart(pg.PlotWidget):
         self.on_hide = None                      # page function (key, show) if hiding is kept by the page itself
         self.idle = QtCore.QTimer(self); self.idle.setSingleShot(True); self.idle.timeout.connect(self.nothing)
         self.keep = self.zoomed = False          # keep: this redraw must not touch the zoom
-        pen = pg.mkPen(B.CROSS, width=1); self.v, self.h = pg.InfiniteLine(angle=90, pen=pen), pg.InfiniteLine(angle=0, pen=pen)
-        for x in (self.v, self.h):
-            x.setZValue(50); x.hide(); self.addItem(x, ignoreBounds=True)
+        self.cross = None                        # (x, y) of the lines at the cursor, in the units of the view; y is None on a neighbouring chart
+        self.pic = None                          # the chart as a picture: the lines move over it and the curves are not drawn again. None: something has changed since
+        self.scene().changed.connect(self._stale)
         self.tip = W.QLabel(self); self.tip.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents); css = f"background: {B.TIPC}; border: 1px solid {B.LINE}; border-radius: 5px; padding: 6px; font-family: Consolas, 'DejaVu Sans Mono', monospace; font-size: 9pt;"
         self.tip.setStyleSheet(css); self.tip.hide(); self.destroyed.connect(self.tip.deleteLater); self.info = W.QLabel(self); self.info.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents); self.info.setStyleSheet(css); self.info.hide()
         self.legend = Legend(self); self.more = W.QToolButton(self); self.more.setText("⋯"); self.more.setCursor(Qt.CursorShape.PointingHandCursor); self.more.setFocusPolicy(Qt.FocusPolicy.NoFocus); self.more.setAccessibleName(t("Настройки графика", "Chart settings")); self.more.setToolTip(t("Настройки графика (или правый щелчок)", "Chart settings (or a right click)"))
         self.more.setStyleSheet(f"QToolButton {{ background: {B.BTN}; border: 1px solid {B.LINE}; border-radius: 5px; color: {B.FG}; font-size: 12pt; padding: 0 5px 3px 5px; }} QToolButton:hover {{ border-color: {B.HOVER}; }}"); self.more.setFixedSize(30, 22); self.more.clicked.connect(lambda: self.open_menu(self.more.mapToGlobal(QtCore.QPoint(0, 24)))); self.with_menu = menu; self.more.setVisible(menu and master is None)
         self.scene().sigMouseMoved.connect(self._moved); self.scene().sigMouseClicked.connect(self._clicked); pi.vb.sigRangeChangedManually.connect(self._manual)
         if logx:
-            self.view(10, 200, 50, 100)
+            pi.vb.setLimits(xMin=REACH[0], xMax=REACH[1]); self.view(10, 200, 50, 100)
 
     # ---- curves
     def reset(self):
         for i in list(self.getPlotItem().items):
-            if i not in (self.v, self.h):
-                self.removeItem(i)
+            self.removeItem(i)
         self.lines = []; self.dashed = {}; self.drawn = []; self.idle.start(0)
         for g in [g for g in self.grips if not getattr(g, "keep", False)]:
             self.grips.remove(g); g.drop()
@@ -232,7 +236,7 @@ class Chart(pg.PlotWidget):
         self.getPlotItem().layout.setContentsMargins(1, h + 1, 1, 1)
 
     def resizeEvent(self, e):
-        super().resizeEvent(e)
+        self.pic = None; super().resizeEvent(e)
         if hasattr(self, "legend"):
             self.legend.arrange(); self.more.move(self.width() - 34, 3); self.show_marks()
 
@@ -361,22 +365,47 @@ class Chart(pg.PlotWidget):
             r = vb.sceneBoundingRect(); self.info.setText("<br>".join(rows)); self.info.adjustSize(); self.info.move(int(r.left()) + 10, int(r.top()) + 8); self.info.show(); self.info.raise_()
 
     # ---- hint at the cursor
-    def wipe(self):
-        """Repaint the strip under the vertical. The hint of a neighbouring chart may lie over this one, and then Qt does not clean up after the line by itself."""
-        x = self.mapFromScene(self.getPlotItem().vb.mapViewToScene(QtCore.QPointF(self.v.value(), 0))).x(); self.viewport().update(x - 4, 0, 9, self.viewport().height())
+    def _stale(self, *_a):
+        """Something on the chart has changed: the picture is of no use any more."""
+        if self.pic is not None:
+            self.pic = None; self.viewport().update()
+
+    def aim(self, x, y=None):
+        """Lines at the cursor: x and y of this chart, only the vertical on a neighbouring one, None for no lines."""
+        want = None if x is None else (x, y)
+        if want == self.cross:
+            return
+        self.cross = None
+        if want is None:
+            self.pic = None
+        elif self.pic is None and self.isVisible():
+            self.pic = self.viewport().grab()
+        self.cross = want; self.viewport().update()
+
+    def paintEvent(self, e):
+        if self.cross is None or self.pic is None or self.pic.devicePixelRatio() != self.viewport().devicePixelRatioF():
+            super().paintEvent(e)
+        else:
+            p = QtGui.QPainter(self.viewport()); p.drawPixmap(0, 0, self.pic); p.end()
+        if self.cross is not None:
+            vb = self.getPlotItem().vb; r = QtCore.QRectF(self.mapFromScene(vb.sceneBoundingRect()).boundingRect()); x, y = self.cross; q = vb.mapViewToScene(QtCore.QPointF(x, y if y is not None else vb.viewRange()[1][0])) - self.mapToScene(0, 0)
+            p = QtGui.QPainter(self.viewport()); p.setClipRect(r); p.setRenderHint(p.RenderHint.Antialiasing); p.setPen(pg.mkPen(B.CROSS, width=1)); p.drawLine(QtCore.QPointF(q.x(), r.top()), QtCore.QPointF(q.x(), r.bottom()))
+            if y is not None:
+                p.drawLine(QtCore.QPointF(r.left(), q.y()), QtCore.QPointF(r.right(), q.y()))
+            p.end()
 
     def _hide(self):
         for c in [self] + self.links:
-            c.wipe(); c.v.hide(); c.h.hide(); c.tip.hide()
+            c.aim(None); c.tip.hide()
 
     def _moved(self, pos):
         vb = self.getPlotItem().vb
         if not vb.sceneBoundingRect().contains(pos) or any(g.drag for g in self.grips) or getattr(self, "quiet", False):
             return self._hide()
         q = vb.mapSceneToView(pos); x, y = q.x(), q.y(); f = 10 ** x if self.logx else x
-        self.v.setPos(x); self.h.setPos(y); self.v.show(); self.h.show()
+        self.aim(x, y)
         for c in self.links:                         # the same frequency on the neighbouring chart
-            c.wipe(); c.v.setPos(x); c.v.show(); c.wipe()
+            c.aim(x)
         if self.reader:
             rows = self.reader(f, y)
         else:

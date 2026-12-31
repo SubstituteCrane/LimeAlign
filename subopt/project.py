@@ -8,7 +8,7 @@ import time
 from dataclasses import asdict, fields, replace
 
 from . import places
-from .rew_io import Measurement, load_measurement
+from .rew_io import Measurement, curve_key, load_measurement
 from .naming import recognize, DEFAULT_TEMPLATE
 from .optimizer import SubConstraint, OptSettings, lt_gain
 from .i18n import t2
@@ -17,6 +17,40 @@ COLORS = ["#5aa9ff", "#f5a04a", "#7ee2a0", "#d68cff", "#ff8a8a", "#f5e06a"]
 FORMAT = "subopt-project"
 VERSION = 1
 HISTORY_LIMIT = 15
+CURVE = ("freq", "re", "im")
+
+
+def pack_history(history, measurements):
+    """The history for a file: a version names the curves ("curve") instead of repeating them. Returns (history, curves that are not among the measurements).
+    measurements: those of the project as they go into the file."""
+    have = {curve_key(*(m[k] for k in CURVE)) for m in measurements}; extra = {}; out = []
+    for h in history:
+        ms = []
+        for m in h["data"]["measurements"]:
+            if m["curve"] not in have:
+                extra[m["curve"]] = {k: m[k] for k in CURVE}
+            ms.append({k: v for k, v in m.items() if k not in CURVE})
+        out.append(dict(h, data=dict(h["data"], measurements=ms)))
+    return out, extra
+
+
+def unpack_history(d):
+    """The history from a file, of the present kind or of beta 17 and older, where every version has the curves inside. Equal curves become one object.
+    A version whose curve is not in the file is left out: an older program may have saved the file without them."""
+    pool = {curve_key(*(m[k] for k in CURVE)): {k: m[k] for k in CURVE} for m in d["measurements"]}; pool.update(d.get("curves") or {}); out = []
+    for h in d.get("history", []):
+        ms = []
+        for m in h["data"]["measurements"]:
+            if "freq" in m:
+                k = curve_key(*(m[x] for x in CURVE)); c = pool.setdefault(k, {x: m[x] for x in CURVE})
+            else:
+                k = m.get("curve"); c = pool.get(k)
+            if c is None:
+                break
+            ms.append(dict(m, curve=k, **c))
+        else:
+            out.append(dict(h, data=dict(h["data"], measurements=ms)))
+    return out
 
 
 class Project:
@@ -186,7 +220,7 @@ class Project:
         if self.places:
             d["places"] = places.to_dict(self.places)
         if with_history:
-            d["history"] = self.history
+            d["history"], d["curves"] = pack_history(self.history, d["measurements"])
         return d
 
     @staticmethod
@@ -201,7 +235,7 @@ class Project:
         p.settings = OptSettings(**{a: b for a, b in d["settings"].items() if a in sn})
         p.template = d.get("template", DEFAULT_TEMPLATE)
         p.scenarios = d.get("scenarios", []); p.selected = d.get("selected")
-        p.profiles = d.get("profiles", {}); p.history = d.get("history", []); p._n = d.get("n", len(p.measurements))
+        p.profiles = d.get("profiles", {}); p.history = unpack_history(d); p._n = d.get("n", len(p.measurements))
         p.mlp_user = d.get("mlp_user", False)
         p.trim = d.get("trim") or {}; p.matched = d.get("matched"); p.notes = {k: [list(x) for x in v] for k, v in (d.get("notes") or {}).items()}; p.places = places.from_dict(d.get("places"))
         for sc in p.scenarios:
@@ -214,7 +248,7 @@ class Project:
 
     def save(self, path):
         data = json.dumps(self.to_dict(), ensure_ascii=False).encode("utf-8")
-        with gzip.open(path, "wb") as fh:
+        with gzip.open(path, "wb", compresslevel=6) as fh:
             fh.write(data)
 
     @staticmethod
@@ -260,12 +294,16 @@ class Project:
 
     # ---------- history ----------
     def snapshot(self, label):
-        d = self.to_dict(with_history=False); d.pop("places", None)       # trial places are large and do not belong to a version
-        self.history.append(dict(time=time.strftime("%d.%m %H:%M"), label=label, data=copy.deepcopy(d)))
+        d = copy.copy(self); d.measurements = []; d.places = None          # trial places are large and do not belong to a version
+        d = copy.deepcopy(d.to_dict(with_history=False)); d["measurements"] = [m.frozen() for m in self.measurements]
+        self.history.append(dict(time=time.strftime("%d.%m %H:%M"), label=label, data=d))
         self.history = self.history[-HISTORY_LIMIT:]
 
     def restore(self, idx) -> "Project":
         h = self.history[idx]
-        p = Project.from_dict(h["data"])
+        # own copies: editing the restored project must not change the version it came from; the curves are long and are only read
+        d = {k: copy.deepcopy(v) for k, v in h["data"].items() if k != "measurements"}
+        d["measurements"] = [dict(m, meta=copy.deepcopy(m.get("meta", {}))) for m in h["data"]["measurements"]]
+        p = Project.from_dict(d)
         p.history = self.history; p.places = self.places
         return p

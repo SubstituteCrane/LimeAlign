@@ -1,7 +1,15 @@
 """Impulse response and group delay of the subs in the bass band."""
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
+
+
+@lru_cache(maxsize=4)
+def _table(t, f):
+    """The exponents for the given times and frequencies (as bytes). They are the slow part and the same for all curves of one view, so the last few tables are kept."""
+    return np.exp(2j * np.pi * np.outer(np.frombuffer(t), np.frombuffer(f)))
 
 
 def impulse(f, H, t):
@@ -11,7 +19,7 @@ def impulse(f, H, t):
     a, b = max(lo * 1.6, lo + 4), hi / 1.6
     w = 0.5 - 0.5 * np.cos(np.pi * np.clip((f - lo) / (a - lo), 0, 1)); w *= 0.5 + 0.5 * np.cos(np.pi * np.clip((f - b) / (hi - b), 0, 1))
     G = H * w * 2 * df
-    return np.exp(2j * np.pi * np.outer(np.asarray(t, float), f)) @ G
+    return _table(np.asarray(t, float).tobytes(), f.tobytes()) @ G
 
 
 def arrival(f, H):

@@ -5,6 +5,8 @@ Impulse WAV files are read with the standard wave module.
 """
 from __future__ import annotations
 
+import copy
+import hashlib
 import os
 import re
 import struct
@@ -13,6 +15,11 @@ from dataclasses import dataclass, field
 import numpy as np
 
 ENCODINGS = ("utf-8", "cp1251", "latin-1")
+
+
+def curve_key(freq, re_, im) -> str:
+    """Name of a curve made from its numbers: equal curves have equal names. Adding zero makes no difference between 0.0 and -0.0."""
+    return hashlib.sha1(b"".join((np.asarray(x, float) + 0.0).tobytes() for x in (freq, re_, im))).hexdigest()
 
 
 @dataclass
@@ -30,6 +37,13 @@ class Measurement:
     @property
     def db(self) -> np.ndarray:
         return 20 * np.log10(np.maximum(np.abs(self.H), 1e-12))
+
+    def frozen(self) -> dict:
+        """The same as to_dict, for the history: the numbers are shared by all versions while the curve stays the same, and "curve" is its name."""
+        k = curve_key(self.freq, self.H.real, self.H.imag); c = self.__dict__.get("_curve")
+        if c is None or c["curve"] != k:
+            c = self.__dict__["_curve"] = dict(curve=k, freq=self.freq.tolist(), re=self.H.real.tolist(), im=self.H.imag.tolist())
+        return dict(id=self.id, filename=self.filename, meta=copy.deepcopy(self.meta), pos=self.pos, source=self.source, excluded=self.excluded, auto=self.auto, **c)
 
     def to_dict(self) -> dict:
         return {
