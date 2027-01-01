@@ -268,8 +268,10 @@ class AnalysisPage(DockPage):
         for name, q in self.items():
             a = self.dec(q); ch = self.holder(name, "", t("дБ", "dB"), 1, dict(key="an.water", marks=False)); chs.append(ch); pi = ch.getPlotItem(); pi.showGrid(False, False); pi.getAxis("left").setTicks([[(depth + d - FLOOR, f"{d:g}") for d in (0, -10, -20, -30, -40)]]); pi.getAxis("bottom").setStyle(showValues=False)
             s = (a["f"] >= f0) & (a["f"] <= f1); lx = np.log10(a["f"][s]); pen = pg.mkPen(B.LINE)
+            for f in (f for f in C.LINES if f0 <= f <= f1):
+                x = math.log10(f); ch.addItem(pg.PlotDataItem([x, x, x + skew * W_], [depth - FLOOR + 5, depth, 0], pen=pen))
             for f in hz:
-                x = math.log10(f); ch.addItem(pg.PlotDataItem([x, x, x + skew * W_], [depth - FLOOR + 5, depth, 0], pen=pen)); tx = pg.TextItem(f"{f}", color=B.MUTED, anchor=(0.5, 0)); tx.setPos(x + skew * W_, 0); ch.addItem(tx)
+                x = math.log10(f); tx = pg.TextItem(f"{f}", color=B.MUTED, anchor=(0.5, 0)); tx.setPos(x + skew * W_, 0); ch.addItem(tx)
             for i in range(N):
                 u = i / (N - 1); j = min(a["L"].shape[1] - 1, int(np.searchsorted(a["t"], u * T / 1000))); y = np.maximum(a["L"][s, j], FLOOR) - FLOOR; b = depth * (1 - u); m = 1 - u; c = QtGui.QColor(*(int(p * m + r * u) for p, r in zip(ca.getRgb()[:3], cb.getRgb()[:3])))
                 x = lx + skew * W_ * u; path = QtGui.QPainterPath(QtCore.QPointF(x[0], b)); [path.lineTo(float(p), float(b + r)) for p, r in zip(x, y)]; path.lineTo(float(x[-1]), b); path.closeSubpath()

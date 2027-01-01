@@ -72,7 +72,7 @@ The calculation is the same. Only the way the filters reach your equalizer chang
 ### Measurement
 
 - **Room plan**: place the subs and the seats on it, and the program shows where the microphone goes next.
-- **Levels**: the subs are compared frequency by frequency. Turn the loud ones down, the quiet ones up, or type your own gains.
+- **Levels**: the subs are compared frequency by frequency, at 20–80 Hz or in a range you set on the chart. Turn the loud ones down, the quiet ones up, or type your own gains.
 - Built-in sweep measurement with a USB microphone such as a UMIK, with a timing reference so the delays are real.
 - A wake-up tone before every sweep. The program checks that the sub plays from the very start and that the timing chirp was really heard, and stops if not.
 - Two calibration files: 90° for the seats and 0° for close to the cone. The program picks the right one.
@@ -162,7 +162,7 @@ Your room will give different numbers. Some things no filter can fix: a deep dip
 The five steps are on the left, each showing what is already done. The main button at the bottom always says what to do next.
 
 1. **Preparation.** Crossovers on the subs at maximum, room correction in the receiver off, volume set and not touched again. The checklist is on the same page.
-2. **Levels.** The program measures the subs in turn and shows the difference. One room peak does not decide. Choose how to match them.
+2. **Levels.** The program measures the subs in turn and shows the difference. One room peak does not decide. Usually the subs are compared at 20–80 Hz; **My own range** compares them where you need it. Choose how to match them.
 3. **Measurements.** The side seats first and the main seat last. Leave the microphone there.
 4. **Run.** Press *Run*, look at the prediction and upload the filters.
 5. **Verification.** Feedback EQ measures what came out and corrects it. A plain verification measurement is there too.

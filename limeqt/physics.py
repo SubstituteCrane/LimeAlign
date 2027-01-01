@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt
 
 from . import base as B
 from .base import t, label, button, row, num, frame, clear_layout
+from .chart import LINES
 from .physics_text import articles
 
 C = 343.0
@@ -29,8 +30,10 @@ class Fig(W.QWidget):
     def axes(self, p, x0, x1, y0, y1, xt, yt, xl="", yl="", logx=False):
         r = QtCore.QRectF(52, 14, self.width() - 70, self.height() - 52); lx = (lambda v: np.log10(v)) if logx else (lambda v: np.asarray(v, float)); a, b = lx(x0), lx(x1)
         self.X = lambda v: r.left() + (lx(v) - a) / (b - a) * r.width(); self.Y = lambda v: r.bottom() - (np.asarray(v, float) - y0) / (y1 - y0) * r.height(); self.r = r
+        for v in [v for v in LINES if x0 <= v <= x1] if logx else [v for v, _s in xt]:
+            x = float(self.X(v)); p.setPen(QtGui.QPen(QtGui.QColor(B.LINE), 1)); p.drawLine(QtCore.QPointF(x, r.top()), QtCore.QPointF(x, r.bottom()))
         for v, s in xt:
-            x = float(self.X(v)); p.setPen(QtGui.QPen(QtGui.QColor(B.LINE), 1)); p.drawLine(QtCore.QPointF(x, r.top()), QtCore.QPointF(x, r.bottom())); p.setPen(QtGui.QColor(B.MUTED)); p.drawText(QtCore.QRectF(x - 40, r.bottom() + 4, 80, 16), Qt.AlignmentFlag.AlignCenter, s)
+            x = float(self.X(v)); p.setPen(QtGui.QColor(B.MUTED)); p.drawText(QtCore.QRectF(x - 40, r.bottom() + 4, 80, 16), Qt.AlignmentFlag.AlignCenter, s)
         for v, s in yt:
             y = float(self.Y(v)); p.setPen(QtGui.QPen(QtGui.QColor(B.LINE), 1)); p.drawLine(QtCore.QPointF(r.left(), y), QtCore.QPointF(r.right(), y)); p.setPen(QtGui.QColor(B.MUTED)); p.drawText(QtCore.QRectF(0, y - 8, 46, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, s)
         p.drawText(QtCore.QRectF(r.left(), r.bottom() + 20, r.width(), 16), Qt.AlignmentFlag.AlignCenter, xl)

@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt
 from . import icons
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VERSION = "1.0 beta 19"
+VERSION = "1.0 beta 20"
 AUTHOR = "SubstituteCrane"
 REPO = "https://github.com/SubstituteCrane/LimeAlign"
 BEER = ""                       # donation page; while it is empty there is no button

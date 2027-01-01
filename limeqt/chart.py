@@ -33,27 +33,38 @@ def param(key, name, kind, value=None, set=None, **k):          # noqa: A002 —
     return dict(dict(group="view", enabled=True, tip=""), key=key, name=name, kind=kind, value=value, set=set, **k)
 
 
+LINES = [n * 10 ** k for k in range(5) for n in range(1, 10) if n * 10 ** k <= 40000]          # Hz: where a logarithmic grid has its lines
+
+
 class HzAxis(pg.AxisItem):
-    """Logarithmic frequency axis with the usual marks; adds intermediate ones when zoomed in."""
-    MAJOR = (10, 15, 20, 30, 40, 50, 60, 80, 100, 120, 150, 200, 300)
-    FAR = (1, 2, 5, 500, 1000, 2000, 5000, 10000, 20000, 40000)          # only when the view goes far beyond the usual one
+    """Logarithmic frequency axis: a line at 1, 2, 3 ... 9 of every decade, the numbers where there is room for them, finer lines when zoomed in."""
+    FIRST = (1, 2, 5, 3, 4, 6, 8, 7, 9)                         # whose number goes first when there is no room for all
+    BARE = (120, 15, 150)                                       # usual in bass, but not in the grid: a number without a line
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k); self.named, self.bare = set(), 0; self.setStyle(textFillLimits=[(0, 9)])          # what gets a number is decided here, not by pyqtgraph
 
     def tickValues(self, a, b, size):
-        a, b = max(a, REACH[0]), min(b, REACH[1])
-        x = [math.log10(v) for v in self.MAJOR + (self.FAR if a < 0.9 or b > 3.1 else ())]; major = []; wide = 27 * (b - a) / max(size, 1)          # room for one number
-        for v in sorted((v for v in x if a <= v <= b), key=lambda v: round(10 ** v) not in (20, 50, 100, 200)):
-            if all(abs(v - m) >= wide for m in major):
-                major.append(v)
-        major.sort()
-        lo, hi = 10 ** a, 10 ** b
-        step = next((s for s in (0.5, 1, 2, 5, 10) if (hi - lo) / s < 16), 20)
-        if hi - lo > 1000:                          # the number of marks must not grow with the range: it used to hang the program
-            step = next(s for s in (100, 200, 500, 1000, 2000, 5000, 10000) if (hi - lo) / s < 16)
-        minor = [math.log10(v) for v in np.arange(math.ceil(lo / step) * step, hi, step) if v > 0] if len(major) < 4 else []
-        return [(1, major), (0.5, [m for m in minor if all(abs(m - k) > wide for k in major)])]
+        a, b = max(a, REACH[0]), min(b, REACH[1]); lo, hi = 10 ** a, 10 ** b; room = 30 * (b - a) / max(size, 1); lg = lambda q: [math.log10(v) for v in q]
+        lines = [v for v in LINES if a <= math.log10(v) <= b]; fine = []
+        if len(lines) < 4:                          # a step from a list: the number of lines must not grow with the range, it used to hang the program
+            step = next((s for s in (0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000) if (hi - lo) / s < 16), 10000)
+            fine = [v for v in (float(round(v, 3)) for v in np.arange(math.ceil(lo / step) * step, hi, step)) if v > 0 and all(abs(v - q) > step / 2 for q in lines)]
+        named = []; bare = [v for v in self.BARE if a + 1e-3 < math.log10(v) < b - 1e-3 and v not in fine]
+        for v in sorted(lines, key=lambda v: self.FIRST.index(int(str(v)[0]))) + bare + fine:
+            if all(abs(math.log10(v) - q) >= room for q in named):
+                named.append(math.log10(v))
+        self.named = set(named); bare = [v for v in lg(bare) if v in self.named]; self.bare = len(bare)
+        return [(1, lg(lines)), (0.5, lg(fine)), (0.2, bare)]
 
     def tickStrings(self, values, _scale, _spacing):
-        return [f"{10 ** v:.4g}" if v < 3.999 else f"{10 ** v / 1000:.4g}k" for v in values]
+        return [None if v not in self.named else f"{10 ** v:.4g}" if v < 2.9999 else f"{10 ** v / 1000:.4g}k" for v in values]
+
+    def generateDrawSpecs(self, p):
+        r = super().generateDrawSpecs(p)
+        if r is not None and self.bare:
+            del r[1][-self.bare:]                   # the lines of the last level
+        return r
 
 
 class Legend(W.QWidget):

@@ -52,7 +52,7 @@ def _levels(p):
             return out
         q = next(s["name"] for s in p.subs if var["boost"][s["id"]] == d)
         where = t2("на главном месте", "at the main seat") if mode == "mlp" else t2("в ближнем поле", "in the near field")
-        band = "20–80" if mode == "mlp" else "40–80"
+        band = "{:.0f}–{:.0f}".format(*gainmatch.band_of(p, mode))
         out.append(_item("warn" if d >= 6 else "info", t2(f"«{q}» тише на {d:.0f} дБ", f"“{q}” is {d:.0f} dB quieter"),
                          t2(f"Это {where}, в полосе {band} Гц. Приведите сабы к общему уровню до расчёта: иначе фильтры уйдут на разницу "
                             "громкости, а тихий саб почти не поможет сгладить провалы. Если сабы разные, начните с ближнего поля и "

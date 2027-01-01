@@ -4,6 +4,7 @@ In the near field the microphone hears only the cone and the room takes no part:
 (above the port tuning, below the crossover). At the same level close up a larger cone is louder from afar: the correction is 20·lg(diameter) (Keele).
 At the main seat all this is already included, but so is the room. One room mode would decide the mean energy, and the sub that excites it more
 would be turned down everywhere. So there the subs are compared frequency by frequency at 20–80 Hz, and the typical (median) difference counts.
+Both bands are the usual ones: the project may have its own instead, one for each place of the microphone (project.bands).
 
 The matching is stored in the project separately (project.trim, dB at the DSP output) and is added to the gain of the scenarios
 during upload and export: the run does not know about it, because the measurements were already made with it."""
@@ -14,7 +15,10 @@ import numpy as np
 from . import device, dsp
 
 BAND = (40.0, 80.0)
-SEAT = dsp.log_grid(20.0, 80.0, 48)      # frequencies for the comparison at the main seat
+USUAL = dict(near=BAND, mlp=(20.0, 80.0))
+LIMITS = (10.0, 300.0)   # an own band stays within these
+CLOSEST = 2 ** (1 / 3)   # and its edges this far apart: fewer frequencies cannot be compared
+NARROW = 2 ** (2 / 3)    # below this one room peak covers most of the band
 FADE = 12.0             # a sub quieter than its usual level by more than this does not play here: too low for it, or a dip
 GAIN_MAX = 6.0          # the program does not write more than this to the miniDSP
 
@@ -28,11 +32,35 @@ def level(f, H, band=BAND):
     return float(10 * np.log10(np.mean(np.interp(g, f, np.abs(H) ** 2)) + 1e-30))
 
 
-def curve(f, H):
-    """Response on the SEAT grid, dB, smoothed a little; nan where there is no measurement."""
-    k = (SEAT >= f[0]) & (SEAT <= f[-1]); out = np.full(len(SEAT), np.nan)
+def own_band(p, mode):
+    """The band the user chose for this place of the microphone, whether it is in use or not: dict(on, lo, hi)."""
+    a, b = USUAL[mode]; return dict(dict(on=False, lo=a, hi=b), **p.bands.get(mode, {}))
+
+
+def band_of(p, mode):
+    """Where the subs are compared: the user's own band or the usual one."""
+    x = own_band(p, mode); return (float(x["lo"]), float(x["hi"])) if x["on"] else USUAL[mode]
+
+
+def read_bands(d):
+    """Bands from a file; what makes no sense is left out."""
+    out = {}
+    for mode in USUAL:
+        x = d.get(mode) if isinstance(d, dict) else None
+        try:
+            a, b = float(x["lo"]), float(x["hi"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if LIMITS[0] <= a and b <= LIMITS[1] and b >= a * CLOSEST:
+            out[mode] = dict(on=bool(x.get("on")), lo=a, hi=b)
+    return out
+
+
+def curve(f, H, band=USUAL["mlp"]):
+    """Response at the frequencies of the band, dB, smoothed a little; nan where there is no measurement."""
+    g = dsp.log_grid(*band, 48); k = (g >= f[0]) & (g <= f[-1]); out = np.full(len(g), np.nan)
     if k.sum() >= 16:
-        out[k] = dsp.smooth_db(SEAT[k], np.interp(SEAT[k], f, np.abs(H)), 6)
+        out[k] = dsp.smooth_db(g[k], np.interp(g[k], f, np.abs(H)), 6)
     return out
 
 
@@ -52,7 +80,13 @@ def base_of(p, m, sid):
     return float(m.meta.get("trim", p.trim.get(sid, 0.0)))
 
 
-def from_project(p, mode, band=BAND):
+def compare(responses, mode, band):
+    """sub -> (f, H, dB to subtract) to sub -> level in the band, dB."""
+    one = level if mode != "mlp" else curve; out = {i: (one(f, H, band), base) for i, (f, H, base) in responses.items()}
+    out = {i: x - base for i, (x, base) in out.items() if x is not None}; return seat_levels(out) if mode == "mlp" else out
+
+
+def from_project(p, mode, band=None):
     """Levels from the measurements already there: sub -> dB (reduced to zero gain at the output)."""
     out = {}
     for s in p.subs:
@@ -60,10 +94,8 @@ def from_project(p, mode, band=BAND):
         m = (p.find(p.mlp_id(), f"sub:{sid}") if mode == "mlp" else
              next((x for x in p.measurements if x.source == f"nf_cone:{sid}" and not x.excluded), None))
         if m is not None:
-            lv = level(m.freq, m.H, band) if mode != "mlp" else curve(m.freq, m.H)
-            if lv is not None:
-                out[sid] = lv - base_of(p, m, sid)
-    return seat_levels(out) if mode == "mlp" else out
+            out[sid] = (m.freq, m.H, base_of(p, m, sid))
+    return compare(out, mode, band or band_of(p, mode))
 
 
 def variants(p, levels, mode):

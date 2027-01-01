@@ -92,11 +92,17 @@ class LevelPanel(W.QWidget):
     """Common level of the subs: how to match them and what comes out. The page around it is in levels.py."""
 
     def __init__(self, page):
-        super().__init__(); self.page = page; self.app = page.app; self.meas = {"near": {}, "mlp": {}}; self.raw = {"near": {}, "mlp": {}}; self.sweeps = {}; self.mode_ = "near"; self.var = None; self.lv = {}; self.shown = None
+        super().__init__(); self.page = page; self.app = page.app; self.raw = {"near": {}, "mlp": {}}; self.sweeps = {}; self.mode_ = "near"; self.var = None; self.lv = {}; self.shown = None; self.lock = False
         v = W.QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(9)
-        self.mode = Segments([("mlp", t("Главное место", "Main seat")), ("near", t("Ближнее поле", "Near field"))], "mlp"); self.mode.changed.connect(lambda _k: self.refresh())
-        self.mode.setToolTip("<p>" + t("Вблизи микрофон в 2 см от центра диффузора: комната не мешает, сабы получают поровну работы. На главном месте сабы станут одинаково громкими для вас: они сравниваются на каждой частоте от 20 до 80 Гц, и один пик комнаты ничего не решает.",
-                                       "Near field: microphone 2 cm from the cone center, the room is excluded and the subs share the work. At the main seat they become equally loud for you: they are compared at every frequency from 20 to 80 Hz, so one room peak does not decide.") + "</p>")
+        self.mode = Segments([("mlp", t("Главное место", "Main seat")), ("near", t("Ближнее поле", "Near field"))], "mlp"); self.mode.changed.connect(lambda _k: (self.refresh(), self.app.way()))
+        self.mode.setToolTip("<p>" + t("Вблизи микрофон в 2 см от центра диффузора: комната не мешает, сабы получают поровну работы. На главном месте сабы станут одинаково громкими для вас: они сравниваются на каждой частоте от 20 до 80 Гц или в вашем диапазоне, и один пик комнаты ничего не решает.",
+                                       "Near field: microphone 2 cm from the cone center, the room is excluded and the subs share the work. At the main seat they become equally loud for you: they are compared at every frequency from 20 to 80 Hz or in a range of your own, so one room peak does not decide.") + "</p>")
+        v.addWidget(label(t("Где сравнивать", "Where to compare"), "h")); self.where = Segments([("usual", ""), ("own", t("Свой диапазон", "My own range"))], "usual"); self.where.setSizePolicy(W.QSizePolicy.Policy.Expanding, W.QSizePolicy.Policy.Fixed); self.where.changed.connect(self.pick_band); v.addWidget(self.where)
+        self.box = W.QWidget(); b = W.QVBoxLayout(self.box); b.setContentsMargins(0, 0, 0, 0); b.setSpacing(9); hz = t(" Гц", " Hz"); a, z = G.LIMITS; self.lo, self.hi = num(20, a, math.floor(z / G.CLOSEST), 0, hz, w=96), num(80, math.ceil(a * G.CLOSEST), z, 0, hz, w=96)
+        for i, (x, n) in enumerate(((self.lo, t("Нижняя граница", "Lower edge")), (self.hi, t("Верхняя граница", "Upper edge")))):
+            x.setMinimumWidth(96); x.setAccessibleName(n); x.valueChanged.connect(lambda f, i=i: self.typed(i, f))
+        b.addLayout(row(label(t("от", "from"), "muted"), self.lo, label(t("до", "to"), "muted"), self.hi, None)); b.addWidget(label(t("Границы можно тянуть на графике за ручки внизу.", "Drag the edges by the handles at the bottom of the chart."), "small", True))
+        self.here, self.there = label("", "muted"), label("", "muted"); self.diff = W.QWidget(); self.diff.setLayout(row(self.here, None, self.there)); b.addWidget(self.diff); self.odd = label("", wrap=True); self.odd.setStyleSheet(f"color: {B.WARN};"); b.addWidget(self.odd); v.addWidget(self.box); v.addSpacing(6)
         self.hw = label(t("Как выровнять", "How to match"), "h"); v.addWidget(self.hw); g = W.QButtonGroup(self)
         self.ap = {k: Option(n, g, lambda: self.refresh()) for k, n in (("cut", t("Убавить громкие", "Cut the loud")), ("boost", t("Прибавить тихие", "Boost the quiet")))}
         self.own = Option(t("Свои значения…", "My own values…"), g, lambda: self.refresh(), t("Задать gain каждого саба самому.", "Set the gain of every sub yourself.")); self.ap["cut"].setChecked(True); [v.addWidget(x) for x in (*self.ap.values(), self.own)]
@@ -116,12 +122,44 @@ class LevelPanel(W.QWidget):
     def busy_here(self):
         return self.app.job.busy() and getattr(self, "mine", False)
 
-    def levels(self):
-        """Levels just measured; if there are none, from the project measurements. They are not mixed: their zero may differ."""
-        own = {k: v for k, v in self.meas[self.mode.value].items() if self.p.sub(k)}
-        if own and self.mode.value == "mlp":
-            own = G.seat_levels(own)
-        return own or G.from_project(self.p, self.mode.value)
+    def levels(self, band=None):
+        """Levels just measured; if there are none, from the project measurements. They are not mixed: their zero may differ. band: not the one in use but this one."""
+        k = self.mode.value; band = band or G.band_of(self.p, k); new = {i: v for i, v in self.raw[k].items() if self.p.sub(i)}
+        return G.compare(new, k, band) if new else G.from_project(self.p, k, band)
+
+    # ---- where the levels are compared: the usual range or the user's own one, kept in the project for each place of the microphone
+    def set_band(self, **k):
+        """Change the own range. Nothing is redrawn here."""
+        m = self.mode.value; self.p.bands[m] = dict(G.own_band(self.p, m), **k); self.app.touch()
+
+    def pick_band(self, k):
+        self.set_band(on=k == "own"); self.app.changed()
+
+    def typed(self, i, f):
+        """An edge from its field. When it comes too close to the other edge, that one gives way."""
+        if self.lock:
+            return
+        x = G.own_band(self.p, self.mode.value); self.set_band(**(dict(lo=f, hi=max(x["hi"], math.ceil(f * G.CLOSEST))) if i == 0 else dict(hi=f, lo=min(x["lo"], math.floor(f / G.CLOSEST))))); self.app.changed()
+
+    def spread(self, lv):
+        """How far apart the subs play now if their levels are lv, dB; None: some are not known."""
+        v = [lv[s["id"]] + self.p.trim.get(s["id"], 0.0) for s in self.p.subs if s["id"] in lv]; return max(v) - min(v) if len(v) == len(self.p.subs) > 1 else None
+
+    def show_band(self, free):
+        """The block on top: which range is in use and what it changes."""
+        m = self.mode.value; x = G.own_band(self.p, m); a, b = G.USUAL[m]; hz = t("Гц", "Hz"); d = t("дБ", "dB"); self.lock = True; self.where.btn["usual"].setText(t("Обычный", "Usual") + f", {a:.0f}–{b:.0f} {hz}"); self.where.value = "own" if x["on"] else "usual"; self.where.btn[self.where.value].setChecked(True); self.lo.setValue(x["lo"]); self.hi.setValue(x["hi"]); self.lock = False
+        [w.setEnabled(free) for w in (self.where, self.lo, self.hi)]; self.box.setVisible(x["on"])
+        if not x["on"]:
+            return
+        now, was = self.spread(self.lv), self.spread(G.variants(self.p, self.levels(G.USUAL[m]), m)[0]); self.diff.setVisible(now is not None and was is not None)
+        if now is not None and was is not None:
+            bold = lambda v: f"<b style='color:{B.FG}'>{v:.1f} {d}</b>"; self.here.setText(t("Разница здесь ", "Apart here ") + bold(now)); self.there.setText(t("в обычном ", "in the usual ") + bold(was))
+        c = self.curves().values(); lo, hi = (max(f[0] for f, *_x in c), min(f[-1] for f, *_x in c)) if c else (0, 1e9); a, b = x["lo"], x["hi"]; words = []
+        if now is not None and (a < lo * 0.98 or b > hi * 1.02):
+            words.append(t(f"Замеры есть на {lo:.0f}–{hi:.0f} Гц, дальше сравнивать нечего.", f"The measurements cover {lo:.0f}–{hi:.0f} Hz, there is nothing to compare beyond."))
+        if m == "mlp" and b < a * G.NARROW:
+            words.append(t("Диапазон узкий: всё может решить один пик комнаты. Лучше взять шире.", "A narrow range: one room peak may decide everything. A wider one is better."))
+        self.odd.setText(" ".join(words)); self.odd.setVisible(bool(words))
 
     def differs(self, g):
         return any(abs(v - self.p.trim.get(i, 0.0)) > 0.05 for i, v in g.items())
@@ -129,7 +167,7 @@ class LevelPanel(W.QWidget):
     def refresh(self):
         auto = H.auto_dsp(self.app); on = self.app.cfg.hw["enabled"]; near = self.mode.value == "near"; free = not self.app.job.busy(); p = self.p
         self.clear.setVisible(auto); self.run.setVisible(auto); self.run.setEnabled(free); clear_layout(self.g); d = t(" дБ", " dB")
-        self.lv, self.var = lv, var = G.variants(p, self.levels(), self.mode.value); k = self.choice(); want = var[k] if var and k != "own" else None
+        self.lv, self.var = lv, var = G.variants(p, self.levels(), self.mode.value); k = self.choice(); want = var[k] if var and k != "own" else None; self.show_band(free)
         for c, x in enumerate([t("Саб", "Sub")] + (["⌀, ″"] if near else []) + [t("Сейчас", "Now"), t("Станет", "Then")]):
             self.g.addWidget(label(x, "muted"), 0, c)
         for r, s in enumerate(p.subs, 1):
@@ -242,7 +280,7 @@ class LevelPanel(W.QWidget):
     def curves(self):
         """Curves behind the levels: sub -> (f, H, dB to add so that they stand where the sub plays now)."""
         k = self.mode.value; p = self.p; new = {i: v for i, v in self.raw[k].items() if p.sub(i)}
-        if new and self.meas[k]:
+        if new:
             return {i: (f, h, p.trim.get(i, 0.0) - b) for i, (f, h, b) in new.items()}
         out = {}
         for s in p.subs:
@@ -255,9 +293,7 @@ class LevelPanel(W.QWidget):
         if self.mode.value != self.mode_:
             self.mode.set(self.mode_)
         for sid, (f, Hh, _s, _r) in out.items():
-            x = G.level(f, Hh) if self.mode_ == "near" else G.curve(f, Hh)
-            if x is not None:
-                self.meas[self.mode_][sid] = x - base; self.raw[self.mode_][sid] = (f, Hh, base)
+            self.raw[self.mode_][sid] = (f, Hh, base)
         if out and self.mode_ == "mlp":
             self.sweeps = dict(out) if keep else {}
         self.refresh(); weak = [self.p.sub(k)["name"] for k, v in out.items() if v[3].snr_db < 20]
@@ -310,7 +346,7 @@ class LevelPanel(W.QWidget):
         if in_dsp and H.auto_dsp(self.app):
             H.store_zero(self.app)
         if not in_dsp:
-            self.meas = {"near": {}, "mlp": {}}; self.raw = {"near": {}, "mlp": {}}
+            self.raw = {"near": {}, "mlp": {}}
         self.app.changed(); self.app.say(t("Уровни сабов выровнены.", "Sub levels matched.") + (t(" Сценарии посчитаны на старых уровнях: пересчитайте их.", " Scenarios used the old levels: run them again.") if ch and p.scenarios else ""))
 
 

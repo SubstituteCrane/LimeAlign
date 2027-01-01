@@ -44,7 +44,7 @@ class Main(W.QMainWindow):
         self.resize(1360, 820); self.setMinimumSize(1110, 560); root = W.QWidget(); root.setObjectName("page"); self.setCentralWidget(root); top = W.QHBoxLayout(root); top.setContentsMargins(0, 0, 0, 0); top.setSpacing(0)
         self.lime = Lime(); self.brand = label(B.APP, "brand"); self.brand.setToolTip(B.VERSION); self.pages = {}; self.step3 = "mic"; names = {"prep": t("Подготовка", "Preparation"), "levels": t("Уровни", "Levels"), "mic": t("Замеры", "Measurements"), "opt": t("Расчёт", "Run"), "fb": t("Проверка", "Verification"), "spk": t("Колонки", "Speakers"), "an": t("Анализ", "Analysis"), "export": t("Экспорт", "Export"), "help": t("Помощь", "Help"), "hw": t("Настройки", "Settings")}; self.names = names
         steps = [("prep",), ("levels",), ("mic", "meas"), ("opt",), ("fb",)]; more = [("spk", "spk"), ("an", "chart"), ("export", "out")]
-        self.rail = Rail(self, self.lime, self.brand, [(k, names[k[0]], f"Ctrl+{i}") for i, k in enumerate(steps, 1)], [(k, names[k], pic, f"Ctrl+{i}") for i, (k, pic) in enumerate(more, 6)], [("help", names["help"], "help", ""), ("hw", names["hw"], "gear", "")]); self.nav = self.rail.nav; top.addWidget(self.rail)
+        self.rail = Rail(self, self.lime, self.brand, [(k, names[k[0]], f"Ctrl+{i}") for i, k in enumerate(steps, 1)], [(k, names[k], pic, f"Ctrl+{i}") for i, (k, pic) in enumerate(more, 6)], [("help", names["help"], "help", ""), ("hw", names["hw"], "wrench", "")]); self.nav = self.rail.nav; top.addWidget(self.rail)
         for i, k in enumerate([x[0] for x in steps] + [x[0] for x in more], 1):
             self.key(f"Ctrl+{i}", lambda k=k: self.show_step(k))
         v = W.QVBoxLayout(); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0); top.addLayout(v, 1); v.addWidget(self.top_line()); self.stack = W.QStackedWidget(); self.advice = AdvicePanel(self)
@@ -298,7 +298,7 @@ class Main(W.QMainWindow):
 
     def set_project(self, p, path=""):
         self.project = self.default_names(p); self.path = path; self.dirty = False; H.sync_zero(self); o = self.pages
-        o["fb"].live, o["fb"].final, o["fb"].hist, o["fb"].rounds, o["fb"].pick_ = {}, None, {}, [], None; o["fb"].tab.setRowCount(0);  o["an"].tones = {}; o["an"].lastsel = None; o["meas"].level.meas = {"near": {}, "mlp": {}}; o["meas"].level.raw = {"near": {}, "mlp": {}}; o["meas"].level.sweeps = {}; self.refresh_all()
+        o["fb"].live, o["fb"].final, o["fb"].hist, o["fb"].rounds, o["fb"].pick_ = {}, None, {}, [], None; o["fb"].tab.setRowCount(0);  o["an"].tones = {}; o["an"].lastsel = None; o["meas"].level.raw = {"near": {}, "mlp": {}}; o["meas"].level.sweeps = {}; self.refresh_all()
 
     def keep(self):
         """Ask about unsaved changes. False: the user changed their mind."""
