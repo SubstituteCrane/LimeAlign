@@ -18,6 +18,10 @@ def run(args):
         from subopt import optimizer as O, pool
         from subopt.audio_io import SoundCard, _sd
         say("PortAudio: " + _sd().get_portaudio_version()[1]); say(f"sound devices: {len(SoundCard.devices())}")
+        from subopt.minidsp_usb import PORT, frame, packets
+        if [frame(x).hex() for x in packets(["output 0 mute on", "input 1 gain -- -6.000"])] != ["0913800002010000009f", "091380001b0000c0c037"]:
+            raise RuntimeError("wrong miniDSP packets")
+        say(f"miniDSP link: OK, 2x4 HD found: {len(PORT.paths())}")          # only looks at the list, opens nothing
         cfg = H.Config(); app = M.make_app(cfg); M.Main.may_exit = lambda s, busy: True
 
         def pump(until, limit):

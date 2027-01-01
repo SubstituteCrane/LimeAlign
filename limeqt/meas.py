@@ -1,4 +1,4 @@
-"""Measurements page: files, charts, subs and positions, level matching."""
+"""Measurement files and their charts; subs and positions; level matching (its page is in levels.py)."""
 from __future__ import annotations
 
 import math
@@ -11,7 +11,8 @@ from subopt import dsp, gainmatch as G, measure as M
 from subopt.i18n import tr
 from . import base as B, hw as H
 from .chart import Chart, param
-from .base import t, label, button, row, check, num, combo, Segments, DockPage, table, wrap_phase, clear_layout, frame
+from .base import t, label, button, row, check, num, combo, Segments, DockPage, table, wrap_phase, clear_layout, frame, line
+from .parts import Option
 
 NEAR_DROP = 10.0        # it is loud close up: the sweep is this much quieter than usual
 
@@ -39,7 +40,7 @@ class PrepDialog(W.QDialog):
 
 
 def prep_list():
-    return [t("Equalizer APO установлен на то устройство, через которое идёт звук, и в «Оборудовании» указана его папка.", "Equalizer APO is installed on the device that plays the sound, and its folder is set in Hardware.") if H.APO else
+    return [t("Equalizer APO установлен на то устройство, через которое идёт звук, и в «Настройках» указана его папка.", "Equalizer APO is installed on the device that plays the sound, and its folder is set in Settings.") if H.APO else
             t("Конфигурация miniDSP сохранена в файл в программе miniDSP, а сама программа закрыта.", "The miniDSP configuration is saved to a file in the miniDSP app, and that app is closed."),
             t("На сабах кроссовер (low-pass) на максимуме или включён режим LFE / Bypass. Фаза 0, встроенный эквалайзер саба выключен.", "On the subs: crossover (low-pass) at maximum, or LFE / Bypass mode. Phase 0, the sub's own EQ off."),
             t("В ресивере выключены коррекция комнаты (например, Dirac Live, Audyssey или YPAO) и эквалайзер.", "On the receiver: room correction (e.g. Dirac Live, Audyssey or YPAO) and EQ are off."),
@@ -72,8 +73,8 @@ class WriteDialog(W.QDialog):
         if over:
             w = label(t(f"«Прибавить» недоступно: программа пишет не больше +{G.GAIN_MAX:g} дБ.", f"“Boost” is unavailable: at most +{G.GAIN_MAX:g} dB is written."), wrap=True); w.setStyleSheet(f"color: {B.WARN};"); v.addWidget(w)
         self.btn = {}
-        for k, n, st in (("cut", t("Убавить громкие", "Cut the loud"), "go"), ("boost", t("Прибавить тихие", "Boost the quiet"), None)):
-            b = self.btn[k] = button(n, lambda k=k: self.pick(k), st); b.setEnabled(bool(var) and panel.differs(var[k]) and not (k == "boost" and over))
+        for k, n in (("cut", t("Убавить громкие", "Cut the loud")), ("boost", t("Прибавить тихие", "Boost the quiet"))):
+            b = self.btn[k] = button(n, lambda k=k: self.pick(k), "go" if k == ("cut" if now else panel.choice()) else None); b.setEnabled(bool(var) and panel.differs(var[k]) and not (k == "boost" and over))
         self.btn["own"] = button(t("Записать свои", "Write my own") if auto else t("Взять свои", "Use my own"), lambda: self.pick("own")); self.fresh()
         v.addLayout(row(self.btn["cut"], self.btn["boost"], self.btn["own"], None, button(t("Не записывать", "Do not write"), self.reject)))
 
@@ -88,21 +89,25 @@ class WriteDialog(W.QDialog):
 
 
 class LevelPanel(W.QWidget):
-    """Common level of the subs."""
+    """Common level of the subs: how to match them and what comes out. The page around it is in levels.py."""
 
     def __init__(self, page):
-        super().__init__(); self.page = page; self.app = page.app; self.meas = {"near": {}, "mlp": {}}; self.sweeps = {}; self.mode_ = "near"; self.var = None
-        v = W.QVBoxLayout(self); v.setContentsMargins(12, 10, 12, 12); v.setSpacing(8)
-        self.mode = Segments([("near", t("Ближнее поле", "Near field")), ("mlp", t("Главное место", "Main seat"))], "mlp"); self.mode.changed.connect(lambda _k: self.refresh())
+        super().__init__(); self.page = page; self.app = page.app; self.meas = {"near": {}, "mlp": {}}; self.raw = {"near": {}, "mlp": {}}; self.sweeps = {}; self.mode_ = "near"; self.var = None; self.lv = {}; self.shown = None
+        v = W.QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(9)
+        self.mode = Segments([("mlp", t("Главное место", "Main seat")), ("near", t("Ближнее поле", "Near field"))], "mlp"); self.mode.changed.connect(lambda _k: self.refresh())
         self.mode.setToolTip("<p>" + t("Вблизи микрофон в 2 см от центра диффузора: комната не мешает, сабы получают поровну работы. На главном месте сабы станут одинаково громкими для вас: они сравниваются на каждой частоте от 20 до 80 Гц, и один пик комнаты ничего не решает.",
                                        "Near field: microphone 2 cm from the cone center, the room is excluded and the subs share the work. At the main seat they become equally loud for you: they are compared at every frequency from 20 to 80 Hz, so one room peak does not decide.") + "</p>")
-        v.addWidget(self.mode); self.clear = check(t("Сначала очистить фильтры", "Clear the filters first"), True, tip=t("Выходы сабов в нейтраль: PEQ, задержка, инверсия, кроссовер с сабсоником, FIR, компрессор. Другие выходы не трогаются, вход — только если включён общий PEQ.",
+        self.hw = label(t("Как выровнять", "How to match"), "h"); v.addWidget(self.hw); g = W.QButtonGroup(self)
+        self.ap = {k: Option(n, g, lambda: self.refresh()) for k, n in (("cut", t("Убавить громкие", "Cut the loud")), ("boost", t("Прибавить тихие", "Boost the quiet")))}
+        self.own = Option(t("Свои значения…", "My own values…"), g, lambda: self.refresh(), t("Задать gain каждого саба самому.", "Set the gain of every sub yourself.")); self.ap["cut"].setChecked(True); [v.addWidget(x) for x in (*self.ap.values(), self.own)]
+        v.addSpacing(6); self.g = W.QGridLayout(); self.g.setHorizontalSpacing(12); self.g.setVerticalSpacing(8); v.addLayout(self.g); v.addSpacing(4)
+        self.clear = check(t("Сначала очистить фильтры", "Clear the filters first"), True, tip=t("Выходы сабов в нейтраль: PEQ, задержка, инверсия, кроссовер с сабсоником, FIR, компрессор. Другие выходы не трогаются, вход — только если включён общий PEQ.",
                                                                                                                         "Sub outputs to neutral: PEQ, delay, invert, crossover with subsonic, FIR, compressor. Other outputs are untouched; the input only if the shared PEQ is on."))
-        v.addWidget(self.clear); self.run = button(t("Замерить все сабы", "Measure all subs"), self.run_all, "go"); v.addWidget(self.run)
-        self.g = W.QGridLayout(); self.g.setHorizontalSpacing(12); v.addLayout(self.g)
-        self.ap = {k: button(n, lambda k=k: self.apply(k)) for k, n in (("cut", t("Убавить громкие", "Cut the loud")), ("boost", t("Прибавить тихие", "Boost the quiet")))}
-        v.addLayout(row(*self.ap.values())); self.own = button(t("Свои значения…", "My own values…"), self.ask_own, tip=t("Задать gain каждого саба самому.", "Set the gain of every sub yourself.")); v.addWidget(self.own); self.note = label("", "muted", True); self.note.setMinimumHeight(50); self.note.setAlignment(Qt.AlignmentFlag.AlignTop); v.addWidget(self.note); v.addStretch(1)
+        v.addWidget(self.clear); v.addStretch(1); self.run = button(t("Замерить все сабы", "Measure all subs"), self.run_all); self.note = label("", "muted", True)
         self.app.job.statused.connect(lambda s, _x: self.busy_here() and self.note.setText(s))
+
+    def choice(self):
+        return next((k for k, x in self.ap.items() if x.isChecked()), "own")
 
     @property
     def p(self):
@@ -122,29 +127,33 @@ class LevelPanel(W.QWidget):
         return any(abs(v - self.p.trim.get(i, 0.0)) > 0.05 for i, v in g.items())
 
     def refresh(self):
-        auto = H.auto_dsp(self.app); on = self.app.cfg.hw["enabled"]; near = self.mode.value == "near"
-        self.clear.setVisible(auto); self.run.setVisible(auto); clear_layout(self.g)
-        lv, self.var = G.variants(self.p, self.levels(), self.mode.value); var = self.var
-        for c, x in enumerate([t("Саб", "Sub")] + (["⌀, ″"] if near else []) + [t("Уровень", "Level"), t("Убавить", "Cut"), t("Прибавить", "Boost")]):
+        auto = H.auto_dsp(self.app); on = self.app.cfg.hw["enabled"]; near = self.mode.value == "near"; free = not self.app.job.busy(); p = self.p
+        self.clear.setVisible(auto); self.run.setVisible(auto); self.run.setEnabled(free); clear_layout(self.g); d = t(" дБ", " dB")
+        self.lv, self.var = lv, var = G.variants(p, self.levels(), self.mode.value); k = self.choice(); want = var[k] if var and k != "own" else None
+        for c, x in enumerate([t("Саб", "Sub")] + (["⌀, ″"] if near else []) + [t("Сейчас", "Now"), t("Станет", "Then")]):
             self.g.addWidget(label(x, "muted"), 0, c)
-        for r, s in enumerate(self.p.subs, 1):
-            i = s["id"]
+        for r, s in enumerate(p.subs, 1):
+            i = s["id"]; dot = f"<span style='color:{B.sub_color(p, r - 1)}'>●</span> "
             if auto or not on:
-                self.g.addWidget(label(s["name"][:16]), r, 0)
+                self.g.addWidget(label(dot + s["name"][:16]), r, 0)
             else:
-                b = button(t("Замер: ", "Measure: ") + s["name"][:12], lambda i=i: self.run_one(i)); b.setEnabled(not self.app.job.busy()); self.g.addWidget(b, r, 0)
+                b = button(t("Замер: ", "Measure: ") + s["name"][:12], lambda i=i: self.run_one(i)); b.setEnabled(free); self.g.addWidget(b, r, 0)
             c = 1
             if near:
                 e = num(s.get("cone_in") or 0, 0, 32, 1, w=74, tip=t("Диаметр диффузора в дюймах. Нужен, только если сабы разные. 0 — не задан.", "Cone diameter in inches. Needed only if the subs differ. 0 means not set."))
                 e.valueChanged.connect(lambda v, s=s: self.cone(s, v)); self.g.addWidget(e, r, c); c += 1
-            vals = [f"{lv[i]:.1f}" if i in lv else "—"] + [f"{var[k][i]:+.1f}" if var and var[k][i] else ("0" if var else "—") for k in ("cut", "boost")]
-            for k, x in enumerate(vals):
-                self.g.addWidget(label(x), r, c + k)
-        for k, b in self.ap.items():
-            b.setEnabled(bool(var) and self.differs(var[k]) and not self.app.job.busy())
-        self.own.setEnabled(not self.app.job.busy())
+            self.g.addWidget(label(f"{lv[i] + p.trim.get(i, 0.0):.1f}{d}" if i in lv else "—"), r, c); self.g.addWidget(label(f"{lv[i] + want[i]:.1f}{d}" if want and i in lv else "—"), r, c + 1)
+        self.g.setColumnStretch(0, 1); say = lambda g: ", ".join(f"{p.sub(i)['name']} {v:+.1f}{d}" for i, v in g.items() if v) or t("ничего менять не нужно", "nothing to change")
+        self.ap["cut"].put((say(var["cut"]) + t(". Запас динамиков не тратится.", ". The drivers keep their headroom.")) if var else t("Тихий саб остаётся как есть, громкие опускаются к нему.", "The quiet sub stays, the loud ones come down to it.")); self.ap["boost"].put(say(var["boost"]) if var else t("Громкий саб остаётся как есть, тихие поднимаются к нему.", "The loud sub stays, the quiet ones go up to it.")); self.own.put(t("Вписать gain каждого саба", "Type in the gain of every sub"))
+        [x.setEnabled(bool(var) and free) for x in self.ap.values()]; self.own.setEnabled(free)
         if not self.busy_here():
             self.say(var, near, on)
+        if self.shown:
+            self.shown()
+
+    def act(self):
+        """The main button: write the chosen way of matching."""
+        k = self.choice(); self.ask_own() if k == "own" else self.apply(k)
 
     def say(self, var, near, on):
         p = self.p; col = B.MUTED; now = ", ".join(f"{s['name']} {p.trim[s['id']]:+.1f}" for s in p.subs if p.trim.get(s["id"])); d = max(var["boost"].values()) if var else 0
@@ -215,7 +224,7 @@ class LevelPanel(W.QWidget):
         def done(out):
             if clear:
                 self.app.cfg.state[key] = dict(clean=True, scenario=None, time=H.stamp()); self.app.cfg.save()
-            self.got(out, 0.0, clear and not near, True)
+            self.got(out, 0.0, clear and not near)
         self._go(work, done)
 
     def run_one(self, sid):
@@ -230,20 +239,30 @@ class LevelPanel(W.QWidget):
             rig.cur_solo = sid; f, Hh = rig.measure(rig.cur_pos, sid); return {sid: (f, Hh, rig.st, rig.last)}
         self._go(work, lambda out: self.got(out, base))
 
-    def got(self, out, base, keep=False, ask=False):
+    def curves(self):
+        """Curves behind the levels: sub -> (f, H, dB to add so that they stand where the sub plays now)."""
+        k = self.mode.value; p = self.p; new = {i: v for i, v in self.raw[k].items() if p.sub(i)}
+        if new and self.meas[k]:
+            return {i: (f, h, p.trim.get(i, 0.0) - b) for i, (f, h, b) in new.items()}
+        out = {}
+        for s in p.subs:
+            i = s["id"]; m = p.find(p.mlp_id(), f"sub:{i}") if k == "mlp" else next((x for x in p.measurements if x.source == f"nf_cone:{i}" and not x.excluded), None)
+            if m is not None:
+                out[i] = (m.freq, m.H, p.trim.get(i, 0.0) - G.base_of(p, m, i))
+        return out
+
+    def got(self, out, base, keep=False):
         if self.mode.value != self.mode_:
             self.mode.set(self.mode_)
         for sid, (f, Hh, _s, _r) in out.items():
             x = G.level(f, Hh) if self.mode_ == "near" else G.curve(f, Hh)
             if x is not None:
-                self.meas[self.mode_][sid] = x - base
+                self.meas[self.mode_][sid] = x - base; self.raw[self.mode_][sid] = (f, Hh, base)
         if out and self.mode_ == "mlp":
             self.sweeps = dict(out) if keep else {}
         self.refresh(); weak = [self.p.sub(k)["name"] for k, v in out.items() if v[3].snr_db < 20]
         if weak:
             self.note.setText(t("Слишком тихо над шумом: ", "Too close to the noise: ") + ", ".join(weak) + t(". Прибавьте громкость и повторите.", ". Turn it up and repeat.")); self.note.setStyleSheet(f"color: {B.WARN};")
-        elif ask and self.var and any(self.differs(g) for g in self.var.values()):
-            self.ask_write()
 
     def own_sweeps(self):
         p = self.p
@@ -291,16 +310,92 @@ class LevelPanel(W.QWidget):
         if in_dsp and H.auto_dsp(self.app):
             H.store_zero(self.app)
         if not in_dsp:
-            self.meas = {"near": {}, "mlp": {}}
+            self.meas = {"near": {}, "mlp": {}}; self.raw = {"near": {}, "mlp": {}}
         self.app.changed(); self.app.say(t("Уровни сабов выровнены.", "Sub levels matched.") + (t(" Сценарии посчитаны на старых уровнях: пересчитайте их.", " Scenarios used the old levels: run them again.") if ch and p.scenarios else ""))
+
+
+class SetupPanel(W.QWidget):
+    """Subs and seats: names, outputs, boxes, importance. It stands beside the files and, wide, on Preparation."""
+
+    def __init__(self, app, wide=False):
+        super().__init__(); self.app = app; o = self.lay = W.QBoxLayout(W.QBoxLayout.Direction.LeftToRight if wide else W.QBoxLayout.Direction.TopToBottom, self); o.setContentsMargins(*((0, 0, 0, 0) if wide else (12, 10, 12, 12))); o.setSpacing(28 if wide else 10); self.wide = wide; self.left, self.right = W.QVBoxLayout(), W.QVBoxLayout()
+        for v in (self.left, self.right):
+            v.setSpacing(7); o.addLayout(v, 1 if wide else 0)
+        if not wide:
+            o.addStretch(1)
+
+    @property
+    def p(self):
+        return self.app.project
+
+    def refresh(self):
+        clear_layout(self.left); clear_layout(self.right); p = self.p; auto = not H.own_eq(p); v = self.left
+        v.addWidget(label(t("Сабы", "Subs"), "h"))
+        for s in p.subs:
+            e = W.QLineEdit(s["name"]); e.setAccessibleName(t("Название саба", "Sub name")); e.editingFinished.connect(lambda s=s, e=e: self.rename(s, e)); it = [label(f"<span style='color:{B.sub_color(p, p.subs.index(s))}'>●</span>"), e]
+            if auto:
+                if H.APO:
+                    o = combo(H.CHANNELS, H.out_of(p, s), tip=t("Канал звуковой карты, к которому подключён саб. Не выбирайте каналы, на которых играют колонки", "Sound card channel this sub is connected to. Do not choose channels used by speakers"))
+                    o.activated.connect(lambda i, s=s: (s.update(apo_ch=H.CHANNELS[i]), self.later()))
+                else:
+                    o = combo([t("Выход ", "Output ") + str(i) for i in range(1, 5)], H.out_of(p, s), tip=t("Выход miniDSP, к которому подключён саб", "miniDSP output of this sub"))
+                    o.activated.connect(lambda i, s=s: (s.update(output=f"Output {i + 1}"), self.later()))
+                it.append(o)
+            q = check(t("Закрытый", "Sealed"), s.get("sealed"), lambda on, s=s: (s.update(sealed=bool(on)), self.later()), t("Закрытый ящик без порта. Без галочки саб считается фазоинвертором, это безопаснее. Пассивный излучатель тоже считайте фазоинвертором.", "A closed box without a port. Without the tick the sub is treated as ported, which is safer. Treat a passive radiator as ported too."))
+            if self.wide:
+                it.append(q)
+            if len(p.subs) > 1:
+                it.append(self.cross(lambda s=s: self.del_sub(s), t("Убрать саб", "Remove the sub")))
+            v.addLayout(row(*it, spacing=6))
+            if not self.wide:
+                r = row(q, None); r.setContentsMargins(18, 0, 0, 4); v.addLayout(r)
+        v.addLayout(row(button(t("Добавить саб", "Add a sub"), lambda: (p.add_sub(), self.later())), button(t("Куда поставить сабы…", "Where to put the subs…"), self.app.open_places, tip=t("Замерить саб на нескольких возможных местах и сравнить все сочетания", "Measure a sub at several possible places and compare all combinations")), None)); v.addStretch(1); v = self.right
+        if not self.wide:
+            v.addWidget(line())
+        tip = t("Важность места для расчёта: 2 — вдвое важнее обычного, 0 — место не учитывать. Влияет на разброс между местами и гашение; ровность считается по главному месту.", "How much the seat matters to the run: 2 is twice the usual, 0 ignores the seat. It affects the seat-to-seat spread and cancellation; flatness is judged at the main seat."); many = len(p.positions) > 1; h = label(t("Важность", "Importance") if many else "", "muted"); h.setToolTip(f"<p>{tip}</p>" if many else "")
+        v.addLayout(row(label(t("Точки прослушивания", "Listening positions"), "h"), None, h)); self.grp = W.QButtonGroup(self)
+        for q in p.positions:
+            e = W.QLineEdit(q["name"]); e.setAccessibleName(t("Название точки", "Position name")); e.editingFinished.connect(lambda q=q, e=e: self.rename(q, e)); r = W.QRadioButton("MLP"); r.setToolTip(t("Главное место", "Main listening position")); r.setChecked(q["id"] == p.mlp_id()); self.grp.addButton(r)
+            r.clicked.connect(lambda _=0, q=q: (p.set_mlp(q["id"], user=True), self.later())); n = sum(1 for m in p.measurements if m.pos == q["id"] and not m.excluded)
+            v.addLayout(row(e, r, label(t(f"{n} зам.", f"{n} meas.") + (t(" · доп.", " · extra") if q.get("extra") else ""), "muted"), *([self.weight(q, tip)] if many else []), self.cross(lambda q=q: self.del_pos(q), t("Убрать точку", "Remove the position")), spacing=6))
+        v.addLayout(row(button(t("Добавить точку", "Add a position"), lambda: (p.add_position(), self.later())), None)); v.addStretch(1)
+
+    @staticmethod
+    def cross(fn, tip):
+        b = button("✕", fn, "quiet", tip); b.setAccessibleName(tip); b.setFixedWidth(30); return b
+
+    def weight(self, q, tip):
+        """Importance of a seat. The main seat cannot be ignored."""
+        x = num(max(float(q.get("weight", 1.0)), 0.1 if q.get("mlp") else 0), 0.1 if q.get("mlp") else 0, 10, 1, "", 0.5, tip, w=62); x.setAccessibleName(t("Важность", "Importance"))
+
+        def put(v):
+            q["weight"] = float(v); self.app.touch(); self.app.stale_all("meas")
+        x.valueChanged.connect(put); return x
+
+    def later(self):
+        QtCore.QTimer.singleShot(0, self.app.changed)
+
+    def del_sub(self, s):
+        if self.app.yes(t(f"Убрать «{s['name']}»? Его замеры останутся в списке без разметки, сценарии придётся пересчитать.", f"Remove “{s['name']}”? Its measurements stay in the list without a label; scenarios must be run again.")):
+            self.p.snapshot(t("Перед удалением саба", "Before removing a sub")); self.p.remove_sub(s["id"]); self.later()
+
+    def del_pos(self, q):
+        if not any(m.pos == q["id"] for m in self.p.measurements) or self.app.yes(t(f"Убрать точку «{q['name']}»? Её замеры останутся без точки.", f"Remove “{q['name']}”? Its measurements lose their position.")):
+            self.p.snapshot(t("Перед удалением точки", "Before removing a position")); self.p.remove_position(q["id"]); self.later()
+
+    def rename(self, obj, e):
+        x = e.text().strip()
+        if x and x != obj["name"]:
+            obj["name"] = x; self.later()
 
 
 class MeasPage(DockPage):
     def __init__(self, app):
         super().__init__(app)
-        c = W.QWidget(); c.setObjectName("page"); v = W.QVBoxLayout(c); v.setContentsMargins(12, 12, 0, 12); v.setSpacing(8)
-        self.count = label("", "muted")
-        v.addLayout(row(button(t("Добавить файлы", "Add files"), self.add, "go", t("Экспорт из REW: Measurement as text, с фазой и без сглаживания", "From REW: Measurement as text, with phase and no smoothing")), self.count, None,
+        c = W.QWidget(); c.setObjectName("page"); v = W.QVBoxLayout(c); v.setContentsMargins(24, 16, 24, 12); v.setSpacing(8)
+        self.count = label("", "muted"); self.step = Segments([("meas", t("С мест", "At the seats")), ("near", t("Профиль сабов", "Sub profile")), ("files", t("Файлы и кривые", "Files and curves"))], "files"); self.step.changed.connect(self.elsewhere); v.addLayout(self.head(t("Замеры", "Measurements"), self.step))
+        self.b_add = button(t("Добавить файлы", "Add files"), self.add, tip=t("Экспорт из REW: Measurement as text, с фазой и без сглаживания", "From REW: Measurement as text, with phase and no smoothing")); self.b_next = button(t("Дальше: расчёт", "Next: the run"), lambda: self.app.show_page("opt")); self.foot(self.b_add, self.b_next)
+        self.b_setup = button(t("Сабы и точки", "Subs and positions"), lambda: self.show_dock(self.docks[0]), tip=t("Названия, выходы, корпус и важность мест рядом со списком файлов. То же самое есть на шаге «Подготовка».", "Names, outputs, boxes and importance of the seats beside the list of files. The same is on Preparation.")); v.addLayout(row(self.count, None, self.b_setup,
                         button("?", lambda: (self.app.pages["help"].kind.set("files"), self.app.show_page("help", True)), tip=t("Как экспортировать из REW", "How to export from REW")), button(t("Исключить / вернуть", "Exclude / restore"), self.exclude), button(t("Удалить", "Delete"), self.delete)))
         sp = W.QSplitter(Qt.Orientation.Vertical); sp.setHandleWidth(8); v.addWidget(sp, 1)
         up = W.QWidget(); u = W.QVBoxLayout(up); u.setContentsMargins(0, 0, 0, 0); u.setSpacing(6)
@@ -313,16 +408,20 @@ class MeasPage(DockPage):
         self.a_btn = button(t("Назначить", "Assign"), self.assign); self.tpl = W.QLineEdit(); self.tpl.setMaximumWidth(150)
         self.tpl.setToolTip(t("Шаблон имени файла: {p} — номер точки, {s} — номер саба", "File name template: {p} is the position number, {s} the sub number")); self.tpl.editingFinished.connect(self.template)
         u.addLayout(row(label(t("Выделенным:", "Selected:"), "muted"), self.a_pos, self.a_src, self.a_btn, None, label(t("Шаблон имени", "Name template"), "muted"), self.tpl)); sp.addWidget(up)
-        box, b = frame(None, (10, 8, 10, 8)); b.setSpacing(4)
+        box, b = frame(None, (0, 4, 0, 0), True); b.setSpacing(4)
         self.phase = check(t("Фаза", "Phase"), True, lambda on: self.ph.setVisible(on)); b.addLayout(row(label(t("Отмеченные замеры", "Ticked measurements"), "h"), None, self.phase))
         inner = W.QSplitter(Qt.Orientation.Vertical); inner.setHandleWidth(4); b.addWidget(inner, 1)
         self.ch = Chart(t("дБ", "dB"), t("дБ", "dB"), key="meas", smooth=12, legend=False); self.ph = Chart("°", "°", 0, master=self.ch); self.ch.on_change = self.recolour; self.ch.on_hide = self.tick_one; self.ch.params = lambda _f, _y: [param("phase", t("Фаза", "Phase"), "check", self.phase.isChecked(), self.phase.setChecked)]; self.ph.setXLink(self.ch); self.ch.links, self.ph.links = [self.ph], [self.ch]
         self.ph.getPlotItem().getAxis("left").setTicks([[(-180, "−180"), (0, "0"), (180, "180")]]); self.ph.setMouseEnabled(y=False)
         inner.addWidget(self.ch); inner.addWidget(self.ph); inner.setSizes([500, 110]); inner.setStretchFactor(0, 5); inner.setStretchFactor(1, 1)
         sp.addWidget(box); sp.setSizes([270, 500]); sp.setStretchFactor(1, 1); self.setCentralWidget(c)
-        self.right = W.QWidget(); self.rl = W.QVBoxLayout(self.right); self.rl.setContentsMargins(12, 10, 12, 12); self.rl.setSpacing(7)
-        self.dock(t("Сабы и точки", "Subs and positions"), self.right, Qt.DockWidgetArea.RightDockWidgetArea)
-        self.level = LevelPanel(self); self.dock(t("Общий уровень сабов", "Sub level matching"), self.level, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.setup = SetupPanel(self.app); self.setup.refresh(); self.dock(t("Сабы и точки", "Subs and positions"), self.setup, Qt.DockWidgetArea.RightDockWidgetArea, scroll=True, shown=False)
+        self.level = LevelPanel(self)
+
+    def elsewhere(self, k):
+        """The other two views of this step are on the microphone page."""
+        if k != "files":
+            self.step.btn["files"].setChecked(True); self.step.value = "files"; self.app.pages["mic"].kind.set(k); self.app.show_page("mic")
 
     # ---- files
     def add(self):
@@ -432,55 +531,7 @@ class MeasPage(DockPage):
         self.srcs = [(k, self.app.source_title(k)) for k in [f"sub:{s['id']}" for s in p.subs] + ["sum", "verify"] + [f"spk:{k}" for k in "LRC"] + [f"chk:{k}" for k in "LRC"] + [f"nf_{a}:{s['id']}" for s in p.subs for a in ("cone", "port")] + ["noise"]]
         for w, items in ((self.a_pos, [q["name"] for q in p.positions]), (self.a_src, [x[1] for x in self.srcs])):
             i = w.currentIndex(); w.clear(); w.addItems(items); w.setCurrentIndex(max(0, min(i, len(items) - 1)))
-        self.side(); self.level.refresh(); self.on_sel()
-
-    # ---- subs and positions
-    def side(self):
-        clear_layout(self.rl); p = self.p; auto = not H.own_eq(p)
-        for s in p.subs:
-            e = W.QLineEdit(s["name"]); e.editingFinished.connect(lambda s=s, e=e: self.rename(s, e)); it = [label(f"<span style='color:{B.sub_color(p, p.subs.index(s))}'>●</span>"), e]
-            if auto:
-                if H.APO:
-                    o = combo(H.CHANNELS, H.out_of(p, s), tip=t("Канал звуковой карты, к которому подключён саб. Не выбирайте каналы, на которых играют колонки", "Sound card channel this sub is connected to. Do not choose channels used by speakers"))
-                    o.activated.connect(lambda i, s=s: (s.update(apo_ch=H.CHANNELS[i]), self.later()))
-                else:
-                    o = combo([t("Выход ", "Output ") + str(i) for i in range(1, 5)], H.out_of(p, s), tip=t("Выход miniDSP, к которому подключён саб", "miniDSP output of this sub"))
-                    o.activated.connect(lambda i, s=s: (s.update(output=f"Output {i + 1}"), self.later()))
-                it.append(o)
-            if len(p.subs) > 1:
-                it.append(button("✕", lambda s=s: self.del_sub(s), tip=t("Убрать саб", "Remove the sub")))
-            self.rl.addLayout(row(*it, spacing=6)); q = check(t("Закрытый", "Sealed"), s.get("sealed"), lambda on, s=s: (s.update(sealed=bool(on)), self.later()), t("Закрытый ящик без порта. Без галочки саб считается фазоинвертором, это безопаснее. Пассивный излучатель тоже считайте фазоинвертором.", "A closed box without a port. Without the tick the sub is treated as ported, which is safer. Treat a passive radiator as ported too."))
-            r = row(q, None); r.setContentsMargins(18, 0, 0, 4); self.rl.addLayout(r)
-        self.rl.addWidget(button(t("Добавить саб", "Add a sub"), lambda: (p.add_sub(), self.later()))); self.rl.addSpacing(4); tip = t("Важность места для расчёта: 2 — вдвое важнее обычного, 0 — место не учитывать. Влияет на разброс между местами и гашение; ровность считается по главному месту.", "How much the seat matters to the run: 2 is twice the usual, 0 ignores the seat. It affects the seat-to-seat spread and cancellation; flatness is judged at the main seat."); many = len(p.positions) > 1; h = label(t("Важность", "Importance") if many else "", "muted"); h.setToolTip(f"<p>{tip}</p>" if many else ""); self.rl.addLayout(row(label(t("Точки прослушивания", "Listening positions"), "h"), None, h)); self.grp = W.QButtonGroup(self.right)
-        for q in p.positions:
-            e = W.QLineEdit(q["name"]); e.editingFinished.connect(lambda q=q, e=e: self.rename(q, e)); r = W.QRadioButton("MLP"); r.setToolTip(t("Главное место", "Main listening position")); r.setChecked(q["id"] == p.mlp_id()); self.grp.addButton(r)
-            r.clicked.connect(lambda _=0, q=q: (p.set_mlp(q["id"], user=True), self.later())); n = sum(1 for m in p.measurements if m.pos == q["id"] and not m.excluded)
-            self.rl.addLayout(row(e, r, label(t(f"{n} зам.", f"{n} meas.") + (t(" · доп.", " · extra") if q.get("extra") else ""), "muted"), *([self.weight(q, tip)] if many else []), button("✕", lambda q=q: self.del_pos(q), tip=t("Убрать точку", "Remove the position")), spacing=6))
-        self.rl.addWidget(button(t("Добавить точку", "Add a position"), lambda: (p.add_position(), self.later()))); self.rl.addWidget(button(t("Куда поставить сабы…", "Where to put the subs…"), self.app.open_places, tip=t("Замерить саб на нескольких возможных местах и сравнить все сочетания", "Measure a sub at several possible places and compare all combinations"))); self.rl.addStretch(1)
-
-    def weight(self, q, tip):
-        """Importance of a seat. The main seat cannot be ignored."""
-        x = num(max(float(q.get("weight", 1.0)), 0.1 if q.get("mlp") else 0), 0.1 if q.get("mlp") else 0, 10, 1, "", 0.5, tip, w=62); x.setAccessibleName(t("Важность", "Importance"))
-
-        def put(v):
-            q["weight"] = float(v); self.app.touch(); self.app.stale_all("meas")
-        x.valueChanged.connect(put); return x
-
-    def later(self):
-        QtCore.QTimer.singleShot(0, self.app.changed)
-
-    def del_sub(self, s):
-        if self.app.yes(t(f"Убрать «{s['name']}»? Его замеры останутся в списке без разметки, сценарии придётся пересчитать.", f"Remove “{s['name']}”? Its measurements stay in the list without a label; scenarios must be run again.")):
-            self.p.snapshot(t("Перед удалением саба", "Before removing a sub")); self.p.remove_sub(s["id"]); self.later()
-
-    def del_pos(self, q):
-        if not any(m.pos == q["id"] for m in self.p.measurements) or self.app.yes(t(f"Убрать точку «{q['name']}»? Её замеры останутся без точки.", f"Remove “{q['name']}”? Its measurements lose their position.")):
-            self.p.snapshot(t("Перед удалением точки", "Before removing a position")); self.p.remove_position(q["id"]); self.later()
-
-    def rename(self, obj, e):
-        x = e.text().strip()
-        if x and x != obj["name"]:
-            obj["name"] = x; self.later()
+        self.setup.refresh(); self.level.refresh(); self.on_sel(); n, full = p.done_of(); self.prime(self.b_next if n and n == full else self.b_add); self.foot_hint.setText(t(f"Замерено {n} из {full}: каждый саб отдельно в каждой точке.", f"{n} of {full} measured: every sub alone at every position."))
 
     def draw(self):
         self.ch.reset(); self.ph.reset(); sel = {m.id for m in self.sel()}; ys = []; f1 = 100.0

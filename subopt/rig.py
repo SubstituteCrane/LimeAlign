@@ -1,6 +1,6 @@
 """The rig: a sound card + (optionally) a miniDSP. Shared by built-in measurements and feedback.
 
-If a miniDSP is not connected through minidsp-rs, everything that has to be done by hand
+If the program does not control the miniDSP itself, everything that has to be done by hand
 (load filters, switch a sub off, move the microphone) is requested through ask().
 """
 from __future__ import annotations
@@ -220,7 +220,7 @@ class Rig:
             if k == 0:                      # now the path is awake
                 self.log(t2("Начальный тон не прозвучал: саб, miniDSP или ресивер проснулись позже. Повторяю замер.", "The wake-up tone was not heard: the sub, the miniDSP or the receiver woke up later. Measuring again."))
             else:
-                raise RigError(t2("начальный тон опять не прозвучал, начало свипа могло пропасть. Включите сабы постоянно (не Auto) и увеличьте «Тон перед замером» в «Оборудовании»", "the wake-up tone was not heard again, so the start of the sweep may be missing. Switch the subs to On instead of Auto and make “Tone before measuring” on Hardware longer"))
+                raise RigError(t2("начальный тон опять не прозвучал, начало свипа могло пропасть. Включите сабы постоянно (не Auto) и увеличьте «Тон перед замером» в «Настройках»", "the wake-up tone was not heard again, so the start of the sweep may be missing. Switch the subs to On instead of Auto and make “Tone before measuring” in Settings longer"))
         if r.late_s:
             if r.late_s > 0.7:
                 self.log(t2(f"· звук появился через {r.late_s:.1f} с после начала тона; свип не пострадал", f"· the sound came {r.late_s:.1f} s after the tone started; the sweep is not affected"))

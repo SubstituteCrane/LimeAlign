@@ -14,13 +14,14 @@ from PySide6 import QtCore, QtWidgets as W
 from subopt import device, mains as MM, measure as M
 from subopt.apo import CHANNELS
 from subopt.i18n import tr
+from subopt.minidsp_cli import PEQ_SLOTS
 from .base import APP, t
 
 HOME = os.path.expanduser("~")
 CONFIG = os.path.join(HOME, ".limealign_qt.json")
 OLD_CONFIG = os.path.join(HOME, ".subopt.json")          # the previous program: hardware settings are taken from there once
 HW_DEFAULT = dict(enabled=False, backend="soundcard", in_dev="", out_dev="", in_ch=1, n_out=8, sub_ch=4, ref_ch=3, cal_path="", cal_path0="", exclusive=False, shared="off", shared_in="1",
-                  sweep=asdict(M.SweepSettings()), dsp_mode="manual", exe="", dev_index="", preset=1, subsonic=True, fb_folder="",
+                  sweep=asdict(M.SweepSettings()), dsp_mode="manual", link="rs", exe="", dev_index="", preset=1, subsonic=True, fb_folder="",
                   routing_on=False, dsp_fs="96000", dsp_kind="mini", apo_dir="", apo_src="LFE")
 APO = False                     # the subs are controlled by Equalizer APO; updated from the settings
 INPUTS = {"1": [0], "2": [1], "12": [0, 1]}
@@ -61,6 +62,8 @@ class Config:
         APO = self.hw["dsp_kind"] == "apo"
         if self.hw["apo_src"] not in CHANNELS:
             self.hw["apo_src"] = "LFE"
+        if self.hw["link"] not in ("rs", "usb"):
+            self.hw["link"] = "rs"
 
     def save(self):
         self.sync(); d = dict(theme=self.theme, lang=self.lang, hardware=self.hw, mic=self.mic, zero=self.zero, state=self.state, flags=self.flags,
@@ -114,7 +117,7 @@ def in_place(app):
 
 
 def clash_text():
-    return t("Два саба назначены на один канал. Исправьте это на странице «Замеры».", "Two subs share one channel. Fix it on the Measurements page.") if APO else t("Два саба назначены на один выход miniDSP. Исправьте это на странице «Замеры».", "Two subs share one miniDSP output. Fix it on the Measurements page.")
+    return t("Два саба назначены на один канал. Исправьте это на шаге «Подготовка».", "Two subs share one channel. Fix it on the Preparation step.") if APO else t("Два саба назначены на один выход miniDSP. Исправьте это на шаге «Подготовка».", "Two subs share one miniDSP output. Fix it on the Preparation step.")
 
 
 def auto_dsp(app):
@@ -173,6 +176,11 @@ def shared(app):
     if hw["shared"] == "off":
         return None
     return dict(n=10, f_max=float(MM.options(app.project.settings)["fc"]) if hw["shared"] == "all" and hw["dsp_kind"] != "apo" else 0.0)
+
+
+def places(app, s):
+    """Tell the settings of a run what the hardware has room for: the shared PEQ and the filters of one output."""
+    s.common = shared(app); s.slots = 0 if own_eq(app.project) or APO else PEQ_SLOTS
 
 
 def shared_inputs(app):
@@ -253,11 +261,21 @@ class DemoRoom:
 SIM = {}                                        # the state of the simulated miniDSP outlives single operations
 
 
+def mini_link(hw):
+    """The miniDSP over USB: through the built-in link or through minidsp-rs."""
+    i = int(hw["dev_index"]) if str(hw["dev_index"]).strip() else None; fs = int(hw["dsp_fs"])
+    if hw["link"] == "usb":
+        from subopt.minidsp_usb import MiniDSPUsb
+        return MiniDSPUsb(i, fs)
+    from subopt.minidsp_cli import MiniDSPCli
+    return MiniDSPCli(hw["exe"], i, fs=fs)
+
+
 def make_rig(app, folder=None, near=False):
     from subopt.rig import Rig
     cfg, hw, job, p = app.cfg, app.cfg.hw, app.job, app.project
     if not hw["enabled"]:
-        raise RuntimeError(t("доступ к оборудованию выключен: включите его на странице «Оборудование»", "hardware access is off: turn it on in Hardware"))
+        raise RuntimeError(t("доступ к оборудованию выключен: включите его в «Настройках»", "hardware access is off: turn it on in Settings"))
     st = sweep_settings(hw); fn = cal_file(hw, near); cal = M.Calibration.load(fn) if fn else None
     if near and fn and not hw["cal_path0"]:
         job.log(t("Файл калибровки 0° не задан, взят 90°. На басу разница между ними мала.", "The 0° calibration file is not set; the 90° one is used. In the bass they hardly differ."))
@@ -283,7 +301,7 @@ def make_rig(app, folder=None, near=False):
         def find(name, need):
             i = audio_io.find(devs, name, need) if name else None
             if name and i is None:
-                raise RuntimeError(t(f"устройство «{name}» не найдено: обновите список на странице «Оборудование»", f"device “{name}” not found: refresh the list in Hardware"))
+                raise RuntimeError(t(f"устройство «{name}» не найдено: обновите список в «Настройках»", f"device “{name}” not found: refresh the list in Settings"))
             return i
         n_out = int(hw["n_out"])
         card = SoundCard(find(hw["in_dev"], "max_in"), find(hw["out_dev"], "max_out"), int(hw["in_ch"]) - 1, n_out, exclusive=bool(hw["exclusive"]) and not (APO and not own_eq(p)), ask=job.ask)
@@ -291,9 +309,7 @@ def make_rig(app, folder=None, near=False):
             from subopt.apo import ApoEQ
             dsp_ctrl = ApoEQ(hw["apo_dir"], hw["apo_src"]); dsp_ctrl.check()
         elif auto_dsp(app):
-            from subopt.minidsp_cli import MiniDSPCli
-            dsp_ctrl = MiniDSPCli(hw["exe"], int(hw["dev_index"]) if str(hw["dev_index"]).strip() else None, fs=int(hw["dsp_fs"]))
-            dsp_ctrl.check_exe()
+            dsp_ctrl = mini_link(hw); dsp_ctrl.check_exe()
     routing = {out_of(p, s): INPUTS.get(str(s.get("dsp_in", "1")), [0]) for s in p.subs} if hw["routing_on"] else None
     apo = APO and not own_eq(p); sub_ch = CHANNELS.index(hw["apo_src"]) if apo else int(hw["sub_ch"]) - 1
     if sub_ch >= n_out:

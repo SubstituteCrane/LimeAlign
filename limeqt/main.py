@@ -16,17 +16,21 @@ from subopt.i18n import tr
 from subopt.project import Project
 from . import base as B, chart as C, hw as H
 from .analysis import AnalysisPage
-from .base import t, label, button, row, Lime
+from .base import t, label, button, many, Elided, Lime
 from .export import ExportPage
 from .fb import FeedbackPage
 from .generator import GeneratorWindow
-from .guide import AdvicePanel, HelpPage
+from .guide import AdvicePanel, HelpPage, way
 from .hardware import HardwarePage
+from .icons import icon, pix
+from .levels import LevelsPage
 from .live import Ear
 from .meas import MeasPage
 from .mic import MicPage
 from .opt import OptPage
 from .places import PlacesWindow
+from .prep import PrepPage
+from .shell import Meter, Rail
 from .speakers import SpeakersPage
 from .spl_window import SplWindow
 from .splash import Splash, wanted
@@ -37,29 +41,70 @@ MASK = "Lime Align (*.limealign *.sublime *.subopt)"
 class Main(W.QMainWindow):
     def __init__(self, cfg, project=None, page="meas", path="", dirty=False):
         super().__init__(); self.cfg = cfg; self.project = self.default_names(project or self.blank()); self.path = path; self.dirty = dirty; self.job = H.Job(self); self.cur = None; self.stale = set(); self.splw = self.genw = self.placew = None; self.hook_charts(); self.ear = Ear(self); self.replacing = False; self.t_end = 0
-        self.resize(1360, 820); self.setMinimumSize(1110, 560); root = W.QWidget(); root.setObjectName("page"); self.setCentralWidget(root); v = W.QVBoxLayout(root); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0)
-        bar = W.QWidget(); bar.setObjectName("bar"); bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground); h = W.QHBoxLayout(bar); h.setContentsMargins(12, 0, 10, 0); h.setSpacing(0); self.lime = Lime(); h.addWidget(self.lime); h.addSpacing(6); self.brand = label(B.APP, "brand"); h.addWidget(self.brand); h.addSpacing(10)
-        self.stack = W.QStackedWidget(); self.pages = {}; self.nav = {}; g = self.grp = W.QButtonGroup(self)
-        spec = [("meas", t("Замеры", "Measurements"), MeasPage), ("mic", t("Микрофон", "Microphone"), MicPage), ("opt", t("Оптимизация", "Optimization"), OptPage), ("fb", t("Фидбэк EQ", "Feedback EQ"), FeedbackPage), ("spk", t("Колонки", "Speakers"), SpeakersPage), ("an", t("Анализ", "Analysis"), AnalysisPage), ("export", t("Экспорт", "Export"), ExportPage), ("hw", t("Оборудование", "Hardware"), HardwarePage), ("help", t("Помощь", "Help"), HelpPage)]
-        self.advice = AdvicePanel(self)
-        for i, (k, name, cls) in enumerate(spec, 1):
-            b = W.QToolButton(); b.setObjectName("nav" if i < 8 else "icon"); b.setText({"hw": "⚙", "help": "?"}.get(k, name)); b.setCheckable(True); b.setToolTip(name + (f" · Ctrl+{i}" if i < 8 else "")); b.setAccessibleName(name); b.setFocusPolicy(Qt.FocusPolicy.NoFocus); b.clicked.connect(lambda _=0, k=k: self.show_page(k)); g.addButton(b); self.nav[k] = b
+        self.resize(1360, 820); self.setMinimumSize(1110, 560); root = W.QWidget(); root.setObjectName("page"); self.setCentralWidget(root); top = W.QHBoxLayout(root); top.setContentsMargins(0, 0, 0, 0); top.setSpacing(0)
+        self.lime = Lime(); self.brand = label(B.APP, "brand"); self.brand.setToolTip(B.VERSION); self.pages = {}; self.step3 = "mic"; names = {"prep": t("Подготовка", "Preparation"), "levels": t("Уровни", "Levels"), "mic": t("Замеры", "Measurements"), "opt": t("Расчёт", "Run"), "fb": t("Проверка", "Verification"), "spk": t("Колонки", "Speakers"), "an": t("Анализ", "Analysis"), "export": t("Экспорт", "Export"), "help": t("Помощь", "Help"), "hw": t("Настройки", "Settings")}; self.names = names
+        steps = [("prep",), ("levels",), ("mic", "meas"), ("opt",), ("fb",)]; more = [("spk", "spk"), ("an", "chart"), ("export", "out")]
+        self.rail = Rail(self, self.lime, self.brand, [(k, names[k[0]], f"Ctrl+{i}") for i, k in enumerate(steps, 1)], [(k, names[k], pic, f"Ctrl+{i}") for i, (k, pic) in enumerate(more, 6)], [("help", names["help"], "help", ""), ("hw", names["hw"], "gear", "")]); self.nav = self.rail.nav; top.addWidget(self.rail)
+        for i, k in enumerate([x[0] for x in steps] + [x[0] for x in more], 1):
+            self.key(f"Ctrl+{i}", lambda k=k: self.show_step(k))
+        v = W.QVBoxLayout(); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0); top.addLayout(v, 1); v.addWidget(self.top_line()); self.stack = W.QStackedWidget(); self.advice = AdvicePanel(self)
+        for k, cls in (("meas", MeasPage), ("prep", PrepPage), ("levels", LevelsPage), ("mic", MicPage), ("opt", OptPage), ("fb", FeedbackPage), ("spk", SpeakersPage), ("an", AnalysisPage), ("export", ExportPage), ("hw", HardwarePage), ("help", HelpPage)):
             self.pages[k] = cls(self); self.stack.addWidget(self.pages[k]); self.stale.add(k)
-            if i < 8:
-                h.addWidget(b); self.key(f"Ctrl+{i}", lambda k=k: self.show_page(k))
-        h.addStretch(1); self.badge = button(t("Советы", "Advice"), lambda: self.toggle_advice()); self.spl_b = button("SPL", self.open_spl, tip=t("SPL-метр: что сейчас приходит на микрофон", "SPL meter: what the microphone hears now")); self.gen_b = button("∿", self.open_gen, tip=t("Генератор: тон, свип, шум на выбранный саб", "Generator: tone, sweep, noise on the chosen sub"))
-        self.pj = W.QPushButton(t("Проект", "Project")); self.menu = W.QMenu(self); self.pj.setMenu(self.menu); self.menu.aboutToShow.connect(self.fill_menu); h.addLayout(row(self.badge, self.spl_b, self.gen_b, self.pj, spacing=6)); [x.setMinimumWidth(x.sizeHint().width()) for x in (self.spl_b, self.gen_b, self.pj)]; self.badge.setMinimumWidth(92); h.addWidget(self.nav["hw"]); h.addWidget(self.nav["help"]); v.addWidget(bar)
-        self.sp = W.QSplitter(); self.sp.setHandleWidth(8); self.sp.addWidget(self.stack); w = W.QWidget(); l1 = W.QVBoxLayout(w); l1.setContentsMargins(0, 12, 12, 12); l1.addWidget(self.advice); self.adw = w; self.sp.addWidget(w); self.sp.setStretchFactor(0, 1); self.sp.setCollapsible(0, False); self.sp.setCollapsible(1, False); self.sp.setSizes([1030, 330]); w.setVisible(bool(cfg.flags.get("advice", False))); v.addWidget(self.sp, 1)
-        foot = W.QWidget(); foot.setObjectName("foot"); foot.setAttribute(Qt.WidgetAttribute.WA_StyledBackground); self.status = label("", "muted"); self.status.setMinimumWidth(60); self.status.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Preferred); self.prog = W.QProgressBar(); self.prog.setTextVisible(False); self.prog.setFixedSize(130, 6); self.stop_b = button(t("Остановить", "Stop"), self.stop); lang = self.lang = B.Combo(); lang.addItems(["Русский", "English"]); lang.setCurrentIndex(B.LANG == "en"); lang.activated.connect(self.set_lang); dark = B.THEME == "dark"
-        th = self.theme_btn = button("", self.set_theme, tip=t("Светлая тема", "Light theme") if dark else t("Тёмная тема", "Dark theme")); th.setIcon(QtGui.QIcon(f"{B.IMG}/{'sun' if dark else 'moon'}.svg")); th.setIconSize(QtCore.QSize(18, 18)); th.setAccessibleName(t("Сменить тему", "Switch theme"))
-        self.pn = W.QPushButton(t("Панели", "Panels")); self.pn.setToolTip(t("Показать закрытую панель или вернуть всё на место", "Show a closed panel or put everything back")); self.pn_menu = W.QMenu(self); self.pn.setMenu(self.pn_menu); self.pn_menu.aboutToShow.connect(self.fill_panels)
-        fr = row(self.status, self.prog, self.stop_b, label(B.VERSION, "muted"), self.pn, button(t("Полный экран", "Full screen"), self.full, tip=t("Во весь экран и обратно. С клавиатуры — F11; на ноутбуках часто Fn + F11.", "Full screen and back. On the keyboard: F11; on laptops often Fn + F11.")), th, lang); fr.setStretch(0, 1); fr.setContentsMargins(14, 5, 12, 5); foot.setLayout(fr); v.addWidget(foot)
-        self.key("F11", self.full); self.key("Ctrl+S", self.save); self.key("Ctrl+O", self.open); self.state = {k: x.saveState() for k, x in self.pages.items()}
+        self.sp = W.QSplitter(); self.sp.setHandleWidth(8); self.sp.addWidget(self.stack); w = W.QWidget(); l1 = W.QVBoxLayout(w); l1.setContentsMargins(0, 12, 12, 12); l1.addWidget(self.advice); self.adw = w; self.sp.addWidget(w); self.sp.setStretchFactor(0, 1); self.sp.setCollapsible(0, False); self.sp.setCollapsible(1, False); self.sp.setSizes([1030, 330]); w.setVisible(bool(cfg.flags.get("advice", False))); v.addWidget(self.sp, 1); v.addWidget(self.bottom_line())
+        self.key("F11", self.full); self.key("Ctrl+S", self.save); self.key("Ctrl+O", self.open); self.state = {k: x.saveState() for k, x in self.pages.items()}; [x.as_left() for x in self.pages.values()]
         j = self.job; j.busy_changed.connect(self.busy_changed); j.statused.connect(self.job_status); j.progressed.connect(self.job_progress); self.advice.counted.connect(self.count)
-        self.auto = QtCore.QTimer(self, interval=120_000); self.auto.timeout.connect(self.autosave); self.auto.start(); self.tick = QtCore.QTimer(self, interval=100); self.tick.timeout.connect(self.job_tick); self.busy_changed(False); H.sync_zero(self); self.refresh_all(); self.show_page(page); self.stack.setFocusPolicy(Qt.FocusPolicy.StrongFocus); self.stack.setFocus()
+        self.auto = QtCore.QTimer(self, interval=120_000); self.auto.timeout.connect(self.autosave); self.auto.start(); self.tick = QtCore.QTimer(self, interval=100); self.tick.timeout.connect(self.job_tick); self.busy_changed(False); H.sync_zero(self); self.refresh_all(); self.show_page(page); self.pages["opt"].dsp_state(); self.stack.setFocusPolicy(Qt.FocusPolicy.StrongFocus); self.stack.setFocus()
+
+    # ---- the frame around the pages
+    def top_line(self):
+        """The project on the left; advice, the microphone, the equalizer, the generator and the view on the right."""
+        bar = W.QWidget(); bar.setObjectName("bar"); bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground); bar.setFixedHeight(52); h = W.QHBoxLayout(bar); h.setContentsMargins(24, 0, 18, 0); h.setSpacing(6)
+        self.pj = W.QPushButton(); self.pj.setObjectName("pj"); self.pj.setToolTip(t("Проект: создать, открыть, сохранить", "Project: new, open, save")); self.menu = W.QMenu(self); self.pj.setMenu(self.menu); self.menu.aboutToShow.connect(self.fill_menu); self.pj.setMaximumWidth(260); self.facts = Elided("", "muted"); h.addWidget(self.pj); h.addWidget(self.facts, 1)
+        self.badge = button(t("Советы", "Advice"), lambda: self.toggle_advice(), "flat"); self.badge.setIcon(icon("bulb", B.MUTED)); self.spl_b = Meter(self); self.spl_b.clicked.connect(self.open_spl); self.spl_b.setToolTip(t("SPL-метр: что сейчас приходит на микрофон", "SPL meter: what the microphone hears now")); self.spl_b.setAccessibleName(t("SPL-метр", "SPL meter"))
+        self.chip = W.QPushButton(); self.chip.setObjectName("flat"); self.chip_menu = W.QMenu(self); self.chip.setMenu(self.chip_menu); self.chip_menu.aboutToShow.connect(self.fill_chip); self.chip.setMaximumWidth(330)
+        self.gen_b = button("", self.open_gen, "flat", t("Генератор: тон, свип, шум на выбранный саб", "Generator: tone, sweep, noise on the chosen sub")); self.gen_b.setIcon(icon("wave", B.MUTED)); self.gen_b.setAccessibleName(t("Генератор", "Generator")); self.pn = W.QPushButton(); self.pn.setObjectName("flat"); self.pn.setIcon(icon("view", B.MUTED)); self.pn.setToolTip(t("Вид: панели, весь экран, тема, язык", "View: panels, full screen, theme, language")); self.pn.setAccessibleName(t("Вид", "View")); self.pn_menu = W.QMenu(self); self.pn.setMenu(self.pn_menu); self.pn_menu.aboutToShow.connect(self.fill_panels)
+        for x in (self.badge, self.spl_b, self.chip, self.gen_b, self.pn):
+            h.addWidget(x)
+        return bar
+
+    def bottom_line(self):
+        """Words about what to do or what is going on, and the buttons of the open page. The lime one is the next step."""
+        foot = W.QWidget(); foot.setObjectName("foot"); foot.setAttribute(Qt.WidgetAttribute.WA_StyledBackground); foot.setMinimumHeight(66); h = W.QHBoxLayout(foot); h.setContentsMargins(24, 10, 24, 10); h.setSpacing(12)
+        self.status = label("", "muted", True); self.status.setMinimumWidth(60); self.status.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Preferred); self.prog = W.QProgressBar(); self.prog.setTextVisible(False); self.prog.setFixedSize(130, 6); self.stop_b = button(t("Остановить", "Stop"), self.stop, "act"); h.addWidget(self.status, 1); h.addWidget(self.prog); h.addWidget(self.stop_b); self.quiet = W.QWidget(); h.addWidget(self.quiet, 1)
+        for x in self.pages.values():
+            if x.foot_hint is not None:
+                x.foot_hint.setMinimumWidth(60); x.foot_hint.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Preferred); x.foot_hint.hide(); h.addWidget(x.foot_hint, 1)
+        for x in self.pages.values():
+            if x.acts is not None:
+                x.acts.hide(); h.addWidget(x.acts)
+        self.foot = foot; return foot
 
     def resizeEvent(self, e):
-        self.brand.setVisible(self.width() >= 1270); super().resizeEvent(e)
+        self.rail.shrink(self.width() < 1200); super().resizeEvent(e)
+
+    def foot_state(self):
+        """What the bottom line shows: a message of the running job or the hint of the page."""
+        talk = self.job.busy() or time.time() < self.t_end; self.status.setVisible(talk); cur = self.pages.get(self.cur); h = cur.foot_hint if cur is not None else None
+        for x in self.pages.values():
+            if x.foot_hint is not None:
+                x.foot_hint.setVisible(x is cur and not talk)
+            if x.acts is not None:
+                x.acts.setVisible(x is cur)
+        self.quiet.setVisible(not talk and h is None); self.foot.setVisible(talk or cur is None or cur.acts is not None or h is not None)
+
+    def way(self):
+        """The states of the steps on the left."""
+        self.rail.put(way(self))
+
+    def chip_state(self):
+        """The equalizer in the top line: is it under control and what is in it now."""
+        good, name, text, full = self.pages["opt"].dsp_words(); c = {True: B.GOOD, None: B.WARN, False: B.FAINT}[good]; pm = QtGui.QPixmap(30, 30); pm.fill(Qt.GlobalColor.transparent); p = QtGui.QPainter(pm); p.setRenderHint(p.RenderHint.Antialiasing); p.setPen(Qt.PenStyle.NoPen); p.setBrush(QtGui.QColor(c)); p.drawEllipse(3, 3, 24, 24); p.end(); self.chip.setIcon(QtGui.QIcon(pm)); self.chip.setIconSize(QtCore.QSize(10, 10)); x = f" {name}  {text}"; self.chip.setText(self.chip.fontMetrics().elidedText(x, Qt.TextElideMode.ElideRight, 270)); self.chip.setToolTip(f"<p>{full}</p>")
+
+    def fill_chip(self):
+        m = self.chip_menu; m.clear(); o = self.pages["opt"]; full = o.dsp_words()[3]; [m.addAction(x).setEnabled(False) for x in full.split("  ·  ")]; m.addSeparator(); a = m.addAction(o.b_up.text() + "…", o.upload); a.setEnabled(o.b_up.isEnabled())
+        if H.auto_dsp(self):
+            a = m.addAction(t("Вернуть как было…", "Roll back…"), o.rollback); a.setEnabled(o.b_back.isEnabled())
+        m.addSeparator(); m.addAction(t("Настроить устройства", "Set up the devices"), lambda: self.show_page("hw"))
 
     def key(self, k, fn):
         QtGui.QShortcut(QtGui.QKeySequence(k), self, fn)
@@ -88,13 +133,17 @@ class Main(W.QMainWindow):
             self.dirty = True; QtCore.QTimer.singleShot(0, self.refresh_all)
 
     # ---- pages
+    def show_step(self, k):
+        """A click on the left. The third step has two pages: the one seen last is opened."""
+        self.show_page(self.step3 if k == "mic" else k)
+
     def show_page(self, k, fresh=False):
-        ch = self.cur != k; self.nav[k].setChecked(True); self.cur = k
+        B.close_popups(); ch = self.cur != k; self.nav[k].setChecked(True); self.cur = k; self.step3 = k if k in ("mic", "meas") else self.step3
         if k in self.stale or fresh:
             self.stale.discard(k); self.pages[k].refresh()
         elif ch and k == "help":
             self.pages[k].refresh()
-        self.stack.setCurrentWidget(self.pages[k]); self.pn.setEnabled(bool(self.pages[k].docks))
+        self.stack.setCurrentWidget(self.pages[k]); self.foot_state()
 
     def open_places(self):
         if self.placew is None:
@@ -108,12 +157,15 @@ class Main(W.QMainWindow):
         h = self.pages["help"]; h.kind.set("phys"); self.show_page("help", True); h.physics(article)
 
     def stale_all(self, but=None):
-        self.project.settings.common = H.shared(self); self.stale = set(self.pages) - {but}; self.advice.refresh(); self.title()
+        H.places(self, self.project.settings); self.stale = set(self.pages) - {but}; self.advice.refresh(); self.title(); self.way()
 
     def refresh_all(self):
-        self.project.settings.common = H.shared(self); self.stale = set(self.pages); self.title(); self.advice.refresh()
+        H.places(self, self.project.settings); self.stale = set(self.pages); self.title(); self.advice.refresh()
         if self.cur:
             self.show_page(self.cur)
+            if self.cur != "opt":
+                self.pages["opt"].dsp_state()
+        self.way()
 
     def touch(self):
         """A small edit: the project has changed, nothing needs redrawing."""
@@ -135,21 +187,25 @@ class Main(W.QMainWindow):
             self.genw.refresh()
 
     def title(self):
-        n = os.path.splitext(os.path.basename(self.path))[0] if self.path else self.project.name if self.project.name in ("Пример", "Example") else t("Новый проект", "New project"); self.setWindowTitle(f"{n}{' *' if self.dirty else ''} · {B.APP}"); p = self.project
-        if not self.job.busy() and time.time() > self.t_end:
-            self.status.setText(t(f"{n}  ·  сабов: {len(p.subs)}, точек: {len(p.positions)}, замеров: {len(p.measurements)}", f"{n}  ·  subs: {len(p.subs)}, positions: {len(p.positions)}, measurements: {len(p.measurements)}"))
+        n = os.path.splitext(os.path.basename(self.path))[0] if self.path else self.project.name if self.project.name in ("Пример", "Example") else t("Новый проект", "New project"); self.setWindowTitle(f"{n}{' *' if self.dirty else ''} · {B.APP}"); p = self.project; self.pj.setText(self.pj.fontMetrics().elidedText(n, Qt.TextElideMode.ElideRight, 210))
+        a, b, c = len(p.subs), len(p.positions), len(p.measurements); x = t(f"{many(a, 'саб', 'саба', 'сабов')} · {many(b, 'место', 'места', 'мест')} · {many(c, 'замер', 'замера', 'замеров')}", f"{many(a, 'sub', 'subs')} · {many(b, 'position', 'positions')} · {many(c, 'measurement', 'measurements')}")
+        try:
+            at = time.localtime(os.path.getmtime(self.path)) if self.path else None
+        except OSError:
+            at = None
+        w = t("есть изменения", "unsaved changes") if self.dirty else "" if at is None else t("сохранён в ", "saved at ") + time.strftime("%H:%M", at) if time.strftime("%x", at) == time.strftime("%x") else t("сохранён ", "saved ") + time.strftime("%d.%m.%Y", at); self.facts.setText((w + "  ·  " if w else "") + x); self.foot_state()
 
     def say(self, text):
-        self.status.setText(text); self.status.setToolTip(text); self.t_end = time.time() + 9; QtCore.QTimer.singleShot(9200, self.title)
+        self.status.setText(text); self.status.setToolTip(text); self.t_end = time.time() + 9; self.foot_state(); QtCore.QTimer.singleShot(9200, self.title)
 
     def yes(self, text):
-        q = W.QMessageBox.StandardButton; return W.QMessageBox.question(self, B.APP, text, q.Ok | q.Cancel, q.Ok) == q.Ok
+        B.close_popups(); q = W.QMessageBox.StandardButton; return W.QMessageBox.question(self, B.APP, text, q.Ok | q.Cancel, q.Ok) == q.Ok
 
     def need_hw(self):
         if self.job.busy():
             self.say(t("Сначала дождитесь конца текущей работы.", "Wait for the current job to finish.")); return False
         if not self.cfg.hw["enabled"]:
-            if self.yes(t("Доступ к микрофону и miniDSP выключен. Открыть «Оборудование»?", "Microphone and miniDSP access is off. Open Hardware?")):
+            if self.yes(t("Доступ к микрофону и miniDSP выключен. Открыть «Настройки»?", "Microphone and miniDSP access is off. Open Settings?")):
                 self.show_page("hw")
             return False
         return True
@@ -165,7 +221,7 @@ class Main(W.QMainWindow):
 
     # ---- advice, meter, generator
     def count(self, n, err):
-        self.badge.setText(t("Советы", "Advice") + (f" · {n}" if n else "")); self.badge.setStyleSheet(f"color: {B.BAD if err else B.WARN}; font-weight: 600;" if n else ""); self.badge.setToolTip(t("Советы и проверка замеров", "Advice and measurement check"))
+        self.badge.setText(t("Советы", "Advice") + (f" · {n}" if n else "")); self.badge.setIcon(icon("bulb", B.BAD if err else B.WARN if n else B.MUTED)); self.badge.setStyleSheet(f"color: {B.BAD if err else B.WARN}; font-weight: 600;" if n else ""); self.badge.setToolTip(t("Советы и проверка замеров", "Advice and measurement check"))
 
     def toggle_advice(self, on=None):
         on = not self.adw.isVisible() if on is None else on; self.adw.setVisible(on); self.cfg.flags["advice"] = on; self.cfg.save()
@@ -185,7 +241,7 @@ class Main(W.QMainWindow):
             w.refresh()
 
     def spl_text(self, x):
-        self.spl_b.setText(x or "SPL")
+        self.spl_b.say(x)
 
     # ---- background work
     def spin(self):
@@ -195,10 +251,11 @@ class Main(W.QMainWindow):
         self.spin(); self.stop_b.setVisible(on); self.prog.setVisible(False); self.t0 = self.dur = 0; self.t_end = 0 if on else self.t_end; self.tick.start() if on else self.tick.stop()
         if not on:
             self.t_end = 0 if self.t_end < time.time() else self.t_end; self.title()
+        self.foot_state()
         if self.cur:
-            self.pages["opt"].dsp_state()
-            if self.cur == "meas":
-                self.pages["meas"].level.refresh()
+            self.pages["opt"].dsp_state(); self.pages["mic"].buttons()
+            if self.cur == "levels":
+                self.pages["levels"].refresh()
 
     def job_status(self, text, sec):
         self.status.setText(text); self.t0, self.dur = time.time(), sec; self.prog.setVisible(sec > 0); self.prog.setRange(0, 100); self.prog.setValue(0)
@@ -241,7 +298,7 @@ class Main(W.QMainWindow):
 
     def set_project(self, p, path=""):
         self.project = self.default_names(p); self.path = path; self.dirty = False; H.sync_zero(self); o = self.pages
-        o["fb"].live, o["fb"].final = {}, None; o["fb"].tab.setRowCount(0); o["fb"].res.setText(""); o["an"].tones = {}; o["an"].lastsel = None; o["meas"].level.meas = {"near": {}, "mlp": {}}; o["meas"].level.sweeps = {}; self.refresh_all()
+        o["fb"].live, o["fb"].final, o["fb"].hist, o["fb"].rounds, o["fb"].pick_ = {}, None, {}, [], None; o["fb"].tab.setRowCount(0);  o["an"].tones = {}; o["an"].lastsel = None; o["meas"].level.meas = {"near": {}, "mlp": {}}; o["meas"].level.raw = {"near": {}, "mlp": {}}; o["meas"].level.sweeps = {}; self.refresh_all()
 
     def keep(self):
         """Ask about unsaved changes. False: the user changed their mind."""
@@ -313,20 +370,17 @@ class Main(W.QMainWindow):
 
     # ---- view
     def fill_panels(self):
-        """Panels of the open page: ticked means shown."""
-        m = self.pn_menu; m.clear()
-        for d in self.pages[self.cur].docks:
-            a = m.addAction(d.windowTitle()); a.setCheckable(True); a.setChecked(not d.isHidden()); a.triggered.connect(lambda on, d=d: self.show_panel(d, on))
-        m.addSeparator(); m.addAction(t("Вернуть всё на место", "Put everything back"), self.panels)
-
-    def show_panel(self, d, on):
-        d.setVisible(on)
-        if on:
-            d.raise_()                          # if the panel is a tab behind another one, bring it to the front
+        """Panels of the open page (ticked means shown), then the look of the whole window."""
+        m = self.pn_menu; m.clear(); cur = self.pages[self.cur]
+        for d in cur.docks:
+            a = m.addAction(d.windowTitle()); a.setCheckable(True); a.setChecked(not d.isHidden()); a.triggered.connect(lambda on, d=d: cur.show_dock(d, on))
+        if cur.docks:
+            m.addAction(t("Вернуть всё на место", "Put everything back"), self.panels); m.addSeparator()
+        a = m.addAction(t("Полный экран", "Full screen") + "\tF11", self.full); a.setCheckable(True); a.setChecked(self.isFullScreen()); a.setToolTip(t("Во весь экран и обратно. С клавиатуры — F11; на ноутбуках часто Fn + F11.", "Full screen and back. On the keyboard: F11; on laptops often Fn + F11."))
+        m.addAction(t("Светлая тема", "Light theme") if B.THEME == "dark" else t("Тёмная тема", "Dark theme"), self.set_theme); m.addAction("English" if B.LANG == "ru" else "Русский", lambda: self.set_lang(int(B.LANG == "ru")))
 
     def panels(self):
-        x = self.pages[self.cur]
-        x.put_back(self.state[self.cur])
+        x = self.pages[self.cur]; x.put_back(self.state[self.cur]); [x.keep_open(d, d.usual) for d in x.docks]; x.as_left()
 
     def full(self):
         self.showNormal() if self.isFullScreen() else self.showFullScreen()
@@ -335,7 +389,7 @@ class Main(W.QMainWindow):
         if (B.LANG == "en") != bool(i) and self.idle():
             self.cfg.lang = B.LANG = I18.LANG = "en" if i else "ru"; qt_texts(W.QApplication.instance()); self.rebuild()
         else:
-            self.lang.setCurrentIndex(B.LANG == "en")
+            self.pages["hw"].lang.setCurrentIndex(B.LANG == "en")
 
     def set_theme(self):
         if self.idle():
@@ -344,13 +398,13 @@ class Main(W.QMainWindow):
     def rebuild(self):
         """A new window in the same place: language and colours are needed by all elements at once."""
         self.pages["opt"].manual(False); self.cfg.save(); shown = [k for k in ("splw", "genw") if getattr(self, k) is not None and getattr(self, k).isVisible()]; [getattr(self, k).close() for k in ("splw", "genw", "placew") if getattr(self, k) is not None]
-        w = Main(self.cfg, self.project, self.cur, self.path, self.dirty); w.setGeometry(self.geometry()); w.showFullScreen() if self.isFullScreen() else w.showMaximized() if self.isMaximized() else w.show()
+        w = Main(self.cfg, self.project, self.cur, self.path, self.dirty); w.step3 = self.step3; w.setGeometry(self.geometry()); w.showFullScreen() if self.isFullScreen() else w.showMaximized() if self.isMaximized() else w.show()
         for k, x in self.pages.items():
             w.pages[k].put_back(x.saveState())
             if hasattr(x, "kind") and x.kind.value != w.pages[k].kind.value:
                 w.pages[k].kind.set(x.kind.value); w.stale.add(k)
         o, n = self.pages["opt"], w.pages["opt"]; n.vsubs.setChecked(o.vsubs.isChecked()); n.vph.setChecked(o.vph.isChecked()); n.where.set(o.where.value); w.sp.setSizes(self.sp.sizes()); w.show_page(self.cur, True); w.open_spl() if "splw" in shown else None; w.open_gen() if "genw" in shown else None
-        W.QApplication.instance().win = w; self.replacing = True; self.lime.tm.stop(); self.auto.stop(); self.close(); self.deleteLater()
+        W.QApplication.instance().win = w; self.replacing = True; self.lime.tm.stop(); self.spl_b.tm.stop(); self.auto.stop(); self.close(); self.deleteLater()
 
     def closeEvent(self, e):
         if not self.replacing:
@@ -397,7 +451,7 @@ def main():
     sp = Splash() if wanted(cfg) else None
     if sp:
         sp.start()
-    app.win = Main(cfg, page="help" if first else "meas"); cfg.save()
+    app.win = Main(cfg, page="help" if first else "prep"); cfg.save()
     if fn:
         QtCore.QTimer.singleShot(0, lambda: app.win.load(os.path.abspath(fn)))
     if sp:

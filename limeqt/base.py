@@ -1,4 +1,4 @@
-"""Foundation of the Lime Align interface: themes, shared elements, charts, a page with panels."""
+"""Foundation of the Lime Align interface: themes, shared elements, a page with panels."""
 from __future__ import annotations
 
 import math
@@ -10,23 +10,26 @@ import pyqtgraph as pg
 from PySide6 import QtCore, QtGui, QtWidgets as W
 from PySide6.QtCore import Qt
 
+from . import icons
+
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VERSION = "1.0 beta 18"
+VERSION = "1.0 beta 19"
 AUTHOR = "SubstituteCrane"
 REPO = "https://github.com/SubstituteCrane/LimeAlign"
 BEER = ""                       # donation page; while it is empty there is no button
 APP = "Lime Align"
-# Palettes: the same names, dark is the default. ACC is the accent for text and lines, LIME fills the buttons
+# Palettes: the same names, dark is the default. ACC is the accent for text and lines, LIME fills the main button, PLOT is the background of charts,
+# GRID is the grid of charts (drawn at a quarter of its strength), RAISE marks what is chosen, FAINT is for secondary lines and signs, AIM is the target curve
 THEMES = {
-    "dark": dict(BG="#101419", BAR="#161b21", PANEL="#1a2027", FIELD="#0d1115", LINE="#2b333d", BTN="#242c35", ALT="#11161b", HOVER="#4a5665",
-                 OFF="#59636f", FG="#e8ecf0", MUTED="#8d97a3", LIME="#a6dc4c", LIME2="#bbec66", ACC="#a6dc4c", SEL="#26331d", SEG="#2c3a22", SEGL="#55762c",
-                 TIPBG="#28303a", TIPC="rgba(16,20,25,225)", SCROLL="#39434f", GOOD="#7ee2a0", BAD="#ff8a8a", WARN="#f5b95a", MAIN="#ffffff", CROSS="#aab4bf",
+    "dark": dict(BG="#0f1311", BAR="#151a17", PANEL="#151a17", PLOT="#0f1311", FIELD="#0b0e0c", LINE="#2a322d", GRID="#78867d", BTN="#1b221e", RAISE="#1f2722", ALT="#111613", HOVER="#6f7b73", FAINT="#55605a",
+                 OFF="#59645d", FG="#e9eee9", MUTED="#9aa69e", LIME="#a6dc4c", LIME2="#bbec66", ACC="#a6dc4c", SEL="#22301b", SEG="#1f2722", SEGL="#6f7b73",
+                 TIPBG="#28302b", TIPC="rgba(15,19,17,232)", SCROLL="#39433d", GOOD="#8fd6a4", BAD="#ff8a8a", WARN="#f5b95a", AIM="#d9c06a", MAIN="#ffffff", CROSS="#aab4ae",
                  CURVES=("#5aa9ff", "#f5a04a", "#7ee2a0", "#d68cff", "#ff8a8a", "#f5e06a", "#4fd8d8", "#ff7ac0"),
-                 HEAT=((18, 22, 27), (20, 58, 64), (28, 106, 102), (63, 184, 163), (217, 245, 106), (255, 255, 255))),
-    "light": dict(BG="#e9edf0", BAR="#ffffff", PANEL="#ffffff", FIELD="#f7f9fa", LINE="#cfd6dd", BTN="#eef1f4", ALT="#eff2f5", HOVER="#8d99a6",
-                  OFF="#a3adb8", FG="#1b232b", MUTED="#5a6672", LIME="#a6dc4c", LIME2="#97cf3b", ACC="#47750e", SEL="#e1f1c6", SEG="#e1f1c6", SEGL="#8dbb4a",
-                  TIPBG="#ffffff", TIPC="rgba(255,255,255,235)", SCROLL="#b9c2cb", GOOD="#1b7f43", BAD="#c03434", WARN="#9a5b00", MAIN="#111820", CROSS="#5a6672",
-                  CURVES=("#1769c2", "#c25e00", "#1f8a4c", "#8a3fc4", "#cc3b3b", "#8f7400", "#0b8080", "#c22f82"),
+                 HEAT=((15, 19, 17), (20, 58, 64), (28, 106, 102), (63, 184, 163), (217, 245, 106), (255, 255, 255))),
+    "light": dict(BG="#f4f6f1", BAR="#ffffff", PANEL="#ffffff", PLOT="#f4f6f1", FIELD="#ffffff", LINE="#d3dacf", GRID="#8a9a84", BTN="#fbfcf9", RAISE="#e6ebe1", ALT="#f1f4ed", HOVER="#8a958d", FAINT="#a9b3ab",
+                  OFF="#a3ada5", FG="#18201b", MUTED="#545f58", LIME="#a6dc4c", LIME2="#97cf3b", ACC="#47750e", SEL="#dcedc4", SEG="#e6ebe1", SEGL="#8a958d",
+                  TIPBG="#ffffff", TIPC="rgba(255,255,255,240)", SCROLL="#bcc6bd", GOOD="#1b7f43", BAD="#b83232", WARN="#8a5200", AIM="#8a6d00", MAIN="#18201b", CROSS="#545f58",
+                  CURVES=("#1769c2", "#b85800", "#1f8a4c", "#8a3fc4", "#cc3b3b", "#8f7400", "#0b8080", "#c22f82"),
                   HEAT=((255, 255, 255), (222, 239, 236), (150, 208, 198), (52, 150, 140), (20, 84, 96), (12, 26, 46))),
 }
 THEME = "dark"
@@ -46,33 +49,64 @@ def qss():
 QMainWindow, QDialog, QWidget#page {{ background: {BG}; }}
 QWidget {{ color: {FG}; }}
 QToolTip {{ background: {TIPBG}; color: {FG}; border: 1px solid {LINE}; padding: 6px; }}
-QWidget#bar {{ background: {BAR}; border-bottom: 1px solid {LINE}; }}
+QWidget#rail {{ background: {BAR}; border-right: 1px solid {LINE}; }}
+QWidget#bar {{ background: {BG}; border-bottom: 1px solid {LINE}; }}
 QWidget#foot {{ background: {BAR}; border-top: 1px solid {LINE}; }}
-QLabel#brand {{ color: {ACC}; font-size: 14pt; font-weight: 700; }}
+QFrame#hr {{ background: {LINE}; border: none; max-height: 1px; min-height: 1px; }}
+QFrame#vr {{ background: {LINE}; border: none; max-width: 1px; min-width: 1px; }}
+QLabel#brand {{ font-size: 13pt; font-weight: 700; }}
 QLabel#muted {{ color: {MUTED}; }}
+QLabel#small {{ color: {MUTED}; font-size: 9pt; }}
+QLabel#h1 {{ font-size: 16pt; font-weight: 700; }}
+QLabel#sub {{ color: {MUTED}; font-size: 11pt; }}
 QLabel#h {{ font-size: 11pt; font-weight: 600; }}
 QLabel#big {{ font-size: 20pt; font-weight: 600; }}
-QToolButton#nav {{ background: transparent; border: none; border-bottom: 3px solid transparent; color: {MUTED}; padding: 12px 9px 9px 9px; }}
-QToolButton#icon {{ background: transparent; border: none; border-bottom: 3px solid transparent; color: {MUTED}; padding: 7px 9px 4px 9px; font-size: 15pt; }}
-QToolButton#icon:hover {{ color: {FG}; }}
-QToolButton#icon:checked {{ color: {FG}; border-bottom-color: {ACC}; }}
-QToolButton#nav:hover {{ color: {FG}; }}
-QToolButton#nav:checked {{ color: {FG}; border-bottom-color: {ACC}; font-weight: 600; }}
+QLabel#word {{ color: {MUTED}; font-size: 12pt; }}
+QPushButton#tok {{ background: transparent; border: none; border-bottom: 2px solid {FAINT}; border-radius: 0; padding: 1px 3px 2px 3px; font-size: 12pt; font-weight: 600; min-height: 22px; }}
+QPushButton#tok:hover, QPushButton#tok:focus {{ border-bottom-color: {ACC}; background: {RAISE}; }}
+QToolButton#link {{ background: transparent; border: none; border-radius: 8px; color: {MUTED}; padding: 7px 10px 7px 14px; text-align: left; }}
+QToolButton#link:hover {{ color: {FG}; }}
+QToolButton#link:checked {{ background: {RAISE}; color: {FG}; font-weight: 600; }}
 QFrame#card {{ background: {PANEL}; border-radius: 8px; }}
+QFrame#plain {{ background: transparent; border: none; }}
+QFrame#opt {{ background: transparent; border: 1px solid {LINE}; border-radius: 8px; }}
+QFrame#opt[on="true"] {{ background: {RAISE}; border-color: {HOVER}; }}
+QRadioButton#strong {{ font-weight: 600; }}
 QDockWidget {{ color: {FG}; font-weight: 600; }}
 QDockWidget::title {{ background: {PANEL}; padding: 8px 10px; border-top-left-radius: 8px; border-top-right-radius: 8px; }}
 QWidget#dock {{ background: {PANEL}; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }}
 QMainWindow::separator {{ background: {BG}; width: 8px; height: 8px; }}
 QMainWindow::separator:hover {{ background: {LINE}; }}
-QPushButton, QComboBox, QDoubleSpinBox, QSpinBox, QLineEdit {{ background: {FIELD}; border: 1px solid {LINE}; border-radius: 5px; padding: 5px 9px; min-height: 18px; }}
+QPushButton, QComboBox, QDoubleSpinBox, QSpinBox, QLineEdit {{ background: {FIELD}; border: 1px solid {LINE}; border-radius: 6px; padding: 5px 9px; min-height: 18px; }}
 QPushButton {{ background: {BTN}; }}
 QPushButton:hover, QComboBox:hover, QDoubleSpinBox:hover, QSpinBox:hover {{ border-color: {HOVER}; }}
 QPushButton:focus, QComboBox:focus, QDoubleSpinBox:focus, QSpinBox:focus, QLineEdit:focus {{ border-color: {ACC}; }}
 QPushButton:disabled, QComboBox:disabled, QDoubleSpinBox:disabled {{ color: {OFF}; }}
-QPushButton#go {{ background: {LIME}; color: #14200a; border: none; font-weight: 700; padding: 9px 16px; }}
-QPushButton#go:hover {{ background: {LIME2}; }}
-QPushButton#seg {{ border-radius: 0; background: {FIELD}; color: {MUTED}; padding: 5px 12px; }}
-QPushButton#seg:checked {{ background: {SEG}; color: {ACC}; border-color: {SEGL}; }}
+QPushButton::menu-indicator {{ image: url("{ic}-down.svg"); width: 12px; height: 12px; subcontrol-position: right center; right: 7px; }}
+QPushButton#menu {{ padding-right: 24px; }}
+QPushButton#go {{ background: {LIME}; color: #14200a; border: 1px solid {LIME}; font-weight: 700; padding: 9px 16px; }}
+QPushButton#go:hover {{ background: {LIME2}; border-color: {LIME2}; }}
+QPushButton#go:focus {{ border-color: {FG}; }}
+QPushButton#go:disabled {{ background: {RAISE}; color: {OFF}; border-color: {LINE}; }}
+QPushButton#act {{ font-weight: 600; padding: 9px 14px; }}
+QPushButton#flat {{ background: transparent; border-color: transparent; color: {FG}; padding: 5px 9px; }}
+QPushButton#flat:hover {{ background: {RAISE}; }}
+QPushButton#flat:focus {{ border-color: {ACC}; }}
+QPushButton#flat::menu-indicator {{ image: none; width: 0; }}
+QToolButton#mini {{ background: transparent; border: none; border-radius: 4px; padding: 4px; }}
+QToolButton#mini:hover {{ background: {RAISE}; }}
+QPushButton#quiet {{ background: transparent; border: none; color: {MUTED}; }}
+QPushButton#quiet:hover {{ color: {FG}; }}
+QPushButton#pj {{ background: transparent; border: none; font-weight: 600; padding-left: 2px; padding-right: 24px; }}
+QPushButton#tog {{ background: transparent; color: {MUTED}; }}
+QPushButton#tog:checked {{ background: {SEG}; color: {FG}; border-color: {SEGL}; }}
+QPushButton#chip {{ background: transparent; padding: 5px 10px; font-weight: 600; }}
+QPushButton#chip:checked {{ background: {RAISE}; border-color: {HOVER}; }}
+QWidget#segs {{ background: {FIELD}; border: 1px solid {LINE}; border-radius: 7px; }}
+QPushButton#seg {{ border: 1px solid transparent; border-radius: 5px; background: transparent; color: {MUTED}; padding: 4px 11px; }}
+QPushButton#seg:hover {{ color: {FG}; }}
+QPushButton#seg:focus {{ border-color: {ACC}; }}
+QPushButton#seg:checked {{ background: {SEG}; color: {FG}; font-weight: 600; }}
 QComboBox::drop-down {{ border: none; width: 24px; }}
 QComboBox::down-arrow {{ image: url("{ic}-down.svg"); width: 14px; height: 14px; }}
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ background: transparent; border: none; width: 20px; }}
@@ -120,12 +154,31 @@ def paint(app):
 
 
 # ------------------------------------------------------------------ small things
+def many(n, one, few, lots=None):
+    """A number with its noun: the word follows the number. In English there are two forms."""
+    if lots is None:
+        return f"{n} {one if n == 1 else few}"
+    return f"{n} " + (one if n % 10 == 1 and n % 100 != 11 else few if 1 < n % 10 < 5 and not 11 < n % 100 < 15 else lots)
+
+
 def label(text, name=None, wrap=False):
     x = W.QLabel(text)
     if name:
         x.setObjectName(name)
     x.setWordWrap(wrap)
     return x
+
+
+class Elided(W.QLabel):
+    """One line that gives way to its neighbours: what does not fit ends with dots, the whole text is in the hint."""
+
+    def __init__(self, text="", name=None):
+        super().__init__(text); self.setObjectName(name or ""); self.setMinimumWidth(24); self.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Preferred)
+
+    def paintEvent(self, _e):
+        p = QtGui.QPainter(self); p.setFont(self.font()); p.setPen(self.palette().color(self.foregroundRole())); x = p.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width()); p.drawText(self.rect(), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, x); p.end()
+        if (self.toolTip() == "") == (x != self.text()):
+            self.setToolTip(self.text() if x != self.text() else "")
 
 
 def button(text, fn=None, name=None, tip=None):
@@ -152,18 +205,30 @@ def row(*items, spacing=8):
 
 
 class Lime(W.QWidget):
-    """The lime in the header: it spins while something is being computed, and briefly at the start."""
+    """The lime in the header: it spins while something is being computed, and briefly at the start. The timer runs only while it spins."""
 
     def __init__(self, size=30):
         super().__init__()
-        self.setFixedSize(size, size); self.a = 0.0; self.busy = False; self.until = time.time() + 2.5
+        self.setFixedSize(size, size); self.a = 0.0; self._busy = False; self.until = time.time() + 2.5
         self.tm = QtCore.QTimer(self, interval=16); self.tm.timeout.connect(self.step); self.tm.start()
+
+    @property
+    def busy(self):
+        return self._busy
+
+    @busy.setter
+    def busy(self, on):
+        self._busy = bool(on)
+        if self._busy and not self.tm.isActive():
+            self.tm.start()
 
     def step(self):
         left = self.until - time.time()
         v = 3.4 if self.busy else 6.0 * min(1.0, max(0.0, left)) ** 1.3
         if v > 0.01:
             self.a += v; self.update()
+        else:
+            self.tm.stop()
 
     def paintEvent(self, _e):
         p = QtGui.QPainter(self); p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
@@ -180,8 +245,8 @@ class Segments(W.QWidget):
     changed = QtCore.Signal(str)
 
     def __init__(self, items, value):
-        super().__init__()
-        h = W.QHBoxLayout(self); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
+        super().__init__(); self.setObjectName("segs"); self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground); self.setSizePolicy(W.QSizePolicy.Policy.Maximum, W.QSizePolicy.Policy.Fixed)
+        h = W.QHBoxLayout(self); h.setContentsMargins(2, 2, 2, 2); h.setSpacing(2)
         g = W.QButtonGroup(self); self.value = value; self.btn = {}
         for k, text in items:
             b = W.QPushButton(text); b.setObjectName("seg"); b.setCheckable(True); b.setChecked(k == value)
@@ -241,13 +306,20 @@ def wrap_phase(f, H):
 
 
 # ------------------------------------------------------------------ pages
+class Dock(W.QDockWidget):
+    """A panel that remembers whether it was closed."""
+
+    def closeEvent(self, e):
+        super().closeEvent(e); self.parent().keep_open(self, False)
+
+
 class DockPage(W.QMainWindow):
     """A page with a chart in the middle and panels that can be dragged, detached or closed."""
 
     def __init__(self, app):
         super().__init__()
         self.app = app; self.setObjectName("page"); self.docks = []; self.setAnimated(False)        # otherwise the panels stand crooked for a moment when they come back
-        self.log_boxes = []
+        self.log_boxes = []; self.foot_hint = None; self.acts = None; self.main_b = []        # foot_hint: words on the left of the bottom line; acts: its buttons
         self.setWindowFlags(Qt.WindowType.Widget); self.setDockNestingEnabled(True)
         self.setTabPosition(Qt.DockWidgetArea.AllDockWidgetAreas, W.QTabWidget.TabPosition.North)
 
@@ -255,8 +327,9 @@ class DockPage(W.QMainWindow):
     def p(self):
         return self.app.project
 
-    def dock(self, title, widget, area, scroll=False):
-        d = W.QDockWidget(title, self); d.setObjectName(f"dock{len(self.docks)}")        # does not depend on the language: Qt recognises the panel by this name
+    def dock(self, title, widget, area, scroll=False, shown=True):
+        """shown: whether the panel is open until the person decides otherwise."""
+        d = Dock(title, self); d.usual = shown; d.setObjectName(f"dock{len(self.docks)}")        # does not depend on the language: Qt recognises the panel by this name
         widget.setObjectName("dock"); widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         if scroll:
             s = W.QScrollArea(); s.setWidgetResizable(True); s.setFrameShape(W.QFrame.Shape.NoFrame)
@@ -270,6 +343,48 @@ class DockPage(W.QMainWindow):
             d.hide()
         W.QApplication.processEvents(QtCore.QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
         self.restoreState(state)
+
+    # ---- which panels are open: the person's choice is kept in the settings file
+    def name_of(self, d):
+        return f"{type(self).__name__}.{d.objectName()}"
+
+    def keep_open(self, d, on):
+        k = self.app.cfg.flags.setdefault("docks", {}); k.pop(self.name_of(d), None)
+        if bool(on) != d.usual:
+            k[self.name_of(d)] = bool(on)
+        self.app.cfg.save()
+
+    def as_left(self):
+        """Open and close the panels as the person left them."""
+        k = self.app.cfg.flags.get("docks", {}); [d.setVisible(bool(k.get(self.name_of(d), d.usual))) for d in self.docks]
+
+    def show_dock(self, d, on=None):
+        on = d.isHidden() if on is None else bool(on); d.setVisible(on)
+        if on:
+            d.raise_()                          # if the panel is a tab behind another one, bring it to the front
+        self.keep_open(d, on)
+
+    # ---- top and bottom of the page
+    def head(self, title, *right, sub=""):
+        """The name of the page, a line under it and what stands on the right."""
+        self.sub_ = label(sub, "sub", True); self.sub_.setVisible(bool(sub)); v = W.QVBoxLayout(); v.setSpacing(2); v.addWidget(label(title, "h1")); v.addWidget(self.sub_)
+        h = W.QHBoxLayout(); h.setSpacing(8); h.addLayout(v, 1); [h.addWidget(x, 0, Qt.AlignmentFlag.AlignTop) for x in right]; return h
+
+    def say_sub(self, text, color=None):
+        self.sub_.setText(text); self.sub_.setVisible(bool(text)); self.sub_.setStyleSheet(f"color: {color};" if color else "")
+
+    def foot(self, *buttons, hint=None):
+        """The bottom line of the window while this page is open: words (a text or a widget) and buttons. prime() makes one of the buttons the main one."""
+        self.foot_hint = hint if isinstance(hint, W.QWidget) else label(hint or "", "muted", True); self.acts = W.QWidget(); self.acts.setLayout(row(*buttons)); self.main_b = list(buttons)
+        for b in buttons:
+            b.setObjectName("act")
+
+    def prime(self, main=None):
+        """There is one lime button on the screen: the next thing to do."""
+        for b in self.main_b:
+            n = "go" if b is main else "act"
+            if b.objectName() != n or n == "go" and b.icon().isNull():
+                b.setObjectName(n); b.setIcon(icons.after("arrow", "#14200a", OFF) if n == "go" else QtGui.QIcon()); b.setIconSize(QtCore.QSize(23, 16)); b.setLayoutDirection(Qt.LayoutDirection.RightToLeft if n == "go" else Qt.LayoutDirection.LeftToRight); b.style().unpolish(b); b.style().polish(b)
 
     def refresh(self):
         pass
@@ -356,12 +471,35 @@ def combo(items, cur=0, fn=None, tip=None):
     return x
 
 
-def frame(title=None, margins=(12, 10, 12, 12)):
-    """Card: (widget, vertical layout)."""
-    f = W.QFrame(); f.setObjectName("card"); v = W.QVBoxLayout(f); v.setContentsMargins(*margins); v.setSpacing(8)
+def toggle(text, on=False, fn=None, tip=None):
+    """A button that stays pressed: what else to show on a chart."""
+    x = W.QPushButton(text); x.setObjectName("tog"); x.setCheckable(True); x.setChecked(bool(on))
+    if fn:
+        x.toggled.connect(fn)
+    if tip:
+        x.setToolTip(f"<p>{tip}</p>")
+    return x
+
+
+def line(vertical=False):
+    f = W.QFrame(); f.setObjectName("vr" if vertical else "hr"); return f
+
+
+def frame(title=None, margins=(12, 10, 12, 12), plain=False):
+    """Card: (widget, vertical layout). plain: without a background, for charts that lie right on the page."""
+    f = W.QFrame(); f.setObjectName("plain" if plain else "card"); v = W.QVBoxLayout(f); v.setContentsMargins(*margins); v.setSpacing(8)
     if title:
         v.addWidget(label(title, "h"))
     return f, v
+
+
+def close_popups():
+    """A question or a file window must not open under a small window that holds the mouse."""
+    for _ in range(4):
+        w = W.QApplication.activePopupWidget()
+        if w is None:
+            return
+        w.close()
 
 
 def clear_layout(lay):

@@ -187,6 +187,10 @@ class Project:
                     mp[(p["id"], sid)] = m
         return pids, mp
 
+    def done_of(self):
+        """How many of the needed measurements there are: every sub alone at every ordinary position -> (done, needed)."""
+        q = [(x["id"], s["id"]) for x in self.positions if not x.get("extra") for s in self.subs]; return sum(self.find(a, f"sub:{b}") is not None for a, b in q), len(q)
+
     def pos_weights(self):
         """Importance of each seat; 1 unless the user changed it."""
         return {p["id"]: float(p.get("weight", 1.0)) for p in self.positions}

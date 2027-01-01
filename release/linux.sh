@@ -4,9 +4,10 @@ set -eu
 cd "$(dirname "$0")/.."
 V=$(python3 release/version.py); D=$(python3 release/version.py deb)
 P=$(mktemp -d); trap 'rm -rf "$P"' EXIT; chmod 755 "$P"
-mkdir -p out "$P/DEBIAN" "$P/opt" "$P/usr/bin" "$P/usr/share/applications" "$P/usr/share/icons/hicolor/256x256/apps"
+mkdir -p out "$P/DEBIAN" "$P/opt" "$P/usr/bin" "$P/usr/lib/udev/rules.d" "$P/usr/share/applications" "$P/usr/share/icons/hicolor/256x256/apps"
 cp -r dist/LimeAlign "$P/opt/limealign"
 ln -s /opt/limealign/LimeAlign "$P/usr/bin/limealign"
+cp release/70-limealign-minidsp.rules "$P/usr/lib/udev/rules.d/"
 cp assets/icon.png "$P/usr/share/icons/hicolor/256x256/apps/limealign.png"
 cat > "$P/usr/share/applications/limealign.desktop" <<END
 [Desktop Entry]
@@ -30,7 +31,12 @@ Priority: optional
 Description: Lime Align: align several subwoofers
  Level, delay, polarity, all-pass and PEQ from measurements, with miniDSP upload.
 END
-chmod -R u=rwX,go=rX "$P"
+cat > "$P/DEBIAN/postinst" <<'END'
+#!/bin/sh
+# the rule for the miniDSP starts working at once, without unplugging the device
+udevadm control --reload-rules 2>/dev/null && udevadm trigger --subsystem-match=hidraw 2>/dev/null || true
+END
+chmod -R u=rwX,go=rX "$P"; chmod 755 "$P/DEBIAN/postinst"
 dpkg-deb --root-owner-group --build "$P" "out/limealign_${V}_amd64.deb"
 tar -C dist --owner=0 --group=0 -czf "out/LimeAlign-$V-Linux-x64.tar.gz" LimeAlign
 ls -l out

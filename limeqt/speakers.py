@@ -42,15 +42,15 @@ class SceneView(W.QWidget):
 class SpeakersPage(DockPage):
     def __init__(self, app):
         super().__init__(app); self.prm = None; self.lock = True; self.tm = QtCore.QTimer(self, interval=180, singleShot=True); self.tm.timeout.connect(self.compute)
-        c = W.QWidget(); c.setObjectName("page"); v = W.QVBoxLayout(c); v.setContentsMargins(12, 12, 0, 12); v.setSpacing(8); self.setCentralWidget(c)
-        self.kind = Segments([("scene", t("Центр сцены", "Stage center")), ("joint", t("Стык с сабами", "Blend with subs"))], "scene"); self.kind.changed.connect(lambda _k: self.refresh()); v.addLayout(row(self.kind, None, ask(app, "mains")))
+        c = W.QWidget(); c.setObjectName("page"); v = W.QVBoxLayout(c); v.setContentsMargins(24, 16, 16, 12); v.setSpacing(8); self.setCentralWidget(c)
+        self.kind = Segments([("scene", t("Центр сцены", "Stage center")), ("joint", t("Стык с сабами", "Blend with subs"))], "scene"); self.kind.changed.connect(lambda _k: self.refresh()); v.addLayout(self.head(t("Колонки", "Speakers"), self.kind, ask(app, "mains")))
         f, a = frame(); v.addWidget(f); self.mb = [button(t("Замерить левую и правую", "Measure left and right"), lambda: self.measure(["L", "R"]), "go")] + [button(t(*NAMES[k]), lambda k=k: self.measure([k])) for k in "LRC"]; a.addLayout(row(*self.mb, None)); self.have = label("", "muted", True); a.addWidget(self.have)
         self.hint = label("", "muted", True); a.addWidget(self.hint); self.st = W.QStackedWidget(); v.addWidget(self.st, 1)
         # --- stage
         f, a = frame(); self.st.addWidget(f); self.big = label("", "big", True); a.addWidget(self.big); self.todo = label("", None, True); a.addWidget(self.todo); self.view = SceneView(); a.addWidget(self.view, 1); self.lv = label("", "muted", True); a.addWidget(self.lv)
         # --- blend
         f, a = frame(); self.st.addWidget(f); self.kp = label("", "big", True); a.addWidget(self.kp); self.who = Segments([(k, t(*NAMES[k])) for k in "LRC"], "L"); self.who.changed.connect(lambda _k: self.draw()); self.sep = check(t("По отдельности", "Separately"), True, lambda _=0: self.draw()); a.addLayout(row(self.sep, None, self.who))
-        self.ch = Chart(t("дБ", "dB"), t("дБ", "dB"), key="spk", smooth=24); self.ch.on_change = self.draw; self.ch.params = lambda _f, _y: [param("sep", t("По отдельности", "Separately"), "check", self.sep.isChecked(), self.sep.setChecked)]; a.addWidget(self.ch, 1); self.steps = label("", None, True); a.addWidget(self.steps); self.sv = button(t("Сохранить как сценарий", "Save as a scenario"), self.save, "go", t("Поправка сабов добавится к фильтрам, потом загрузите сценарий на «Оптимизации»", "The sub correction is added to the filters; then upload the scenario on Optimization"))
+        self.ch = Chart(t("дБ", "dB"), t("дБ", "dB"), key="spk", smooth=24); self.ch.on_change = self.draw; self.ch.params = lambda _f, _y: [param("sep", t("По отдельности", "Separately"), "check", self.sep.isChecked(), self.sep.setChecked)]; a.addWidget(self.ch, 1); self.steps = label("", None, True); a.addWidget(self.steps); self.sv = button(t("Сохранить как сценарий", "Save as a scenario"), self.save, "go", t("Поправка сабов добавится к фильтрам, потом загрузите сценарий на шаге «Расчёт»", "The sub correction is added to the filters; then upload the scenario on the Run step"))
         self.chk = button(t("Проверить замером", "Check by measuring"), self.verify, tip=t("Верните в ресивере рабочую частоту раздела, загрузите сценарий и замерьте колонку вместе с сабами", "Restore the working crossover in the receiver, upload the scenario and measure the speaker together with the subs")); a.addLayout(row(self.sv, self.chk, None))
         self.dock(t("Настройки", "Settings"), self.form(), Qt.DockWidgetArea.RightDockWidgetArea, scroll=True); app.job.busy_changed.connect(lambda _b: self.buttons())
 
@@ -103,7 +103,7 @@ class SpeakersPage(DockPage):
             b.setVisible(k in have)
         if have and self.who.value not in have:
             self.who.set(have[0])
-        j = self.kind.value == "joint"; self.hint.setText(t("Микрофон на главном месте. В ресивере поставьте колонкам «полный диапазон» (Large, Full Band): раздел программа добавит в расчёте сама.", "Microphone at the main seat. Set the speakers to full range (Large, Full Band) in the receiver: the program adds the crossover in the calculation.") if j else t("Микрофон там, где голова слушателя, на высоте ушей. Нужен опорный сигнал времени, он задаётся в «Оборудовании».", "Microphone where the listener's head is, at ear height. A timing reference is needed; it is set in Hardware."))
+        j = self.kind.value == "joint"; self.hint.setText(t("Микрофон на главном месте. В ресивере поставьте колонкам «полный диапазон» (Large, Full Band): раздел программа добавит в расчёте сама.", "Microphone at the main seat. Set the speakers to full range (Large, Full Band) in the receiver: the program adds the crossover in the calculation.") if j else t("Микрофон там, где голова слушателя, на высоте ушей. Нужен опорный сигнал времени, он задаётся в «Настройках».", "Microphone where the listener's head is, at ear height. A timing reference is needed; it is set in Settings."))
         self.st.setCurrentIndex(int(j)); self.vis(); self.compute()
 
     def scene_now(self):
@@ -189,7 +189,7 @@ class SpeakersPage(DockPage):
         d.update(name=n, mode_title=t("С колонками", "With speakers"), params=MM.apply(d["params"], r, H.shared_ap(self.app)), created=H.stamp(), mains={k: r[k] for k in ("base", "delay_ms", "invert", "allpass", "spk_ms")})
         if old:
             p.scenarios.remove(old)
-        p.scenarios.append(d); p.selected = n; self.app.changed(t("Стык с колонками: ", "Blend with speakers: ") + n); self.app.say(t(f"Сценарий «{n}» готов. Загрузите его на «Оптимизации».", f"Scenario “{n}” is ready. Upload it on Optimization."))
+        p.scenarios.append(d); p.selected = n; self.app.changed(t("Стык с колонками: ", "Blend with speakers: ") + n); self.app.say(t(f"Сценарий «{n}» готов. Загрузите его на шаге «Расчёт».", f"Scenario “{n}” is ready. Upload it on the Run step."))
 
     # ---- measurements
     def measure(self, who, src="spk"):
@@ -199,7 +199,7 @@ class SpeakersPage(DockPage):
         if not p.mlp_id():
             p.add_position()
         if int(app.cfg.hw["ref_ch"]) <= 0:
-            return app.say(t("Нужен опорный сигнал: задайте «Канал опоры» в «Оборудовании».", "A timing reference is needed: set the reference channel in Hardware."))
+            return app.say(t("Нужен опорный сигнал: задайте «Канал опоры» в «Настройках».", "A timing reference is needed: set the reference channel in Settings."))
         n = max(MM.SPEAKERS[k] for k in who)
         if n > int(app.cfg.hw["n_out"]):
             return app.say(t(f"У выбранного выхода только {app.cfg.hw['n_out']} кан.", f"The chosen output has only {app.cfg.hw['n_out']} channels."))

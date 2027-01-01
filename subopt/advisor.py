@@ -19,7 +19,7 @@ def _item(level, title, text, label=None, action=None, go=None):
 
 
 def _open_levels():
-    return dict(label=t2("Открыть «Общий уровень сабов»", "Open “Sub level matching”"), go="meas")
+    return dict(label=t2("Открыть «Уровни»", "Open Levels"), go="levels")
 
 
 def _levels(p):
@@ -38,9 +38,9 @@ def _levels(p):
     scn = next((x for x in p.scenarios if x["name"] == p.selected), None)
     if scn and scn.get("old_level"):
         out.append(_item("warn", t2("Сценарий посчитан на старых уровнях", "The scenario used the old levels"),
-                         t2("После него сабы привели к общему уровню. Запустите «Оптимизацию» ещё раз.",
-                            "The subs were level matched after it. Run the optimization again."),
-                         t2("Открыть «Оптимизацию»", "Open Optimization"), go="opt"))
+                         t2("После него сабы привели к общему уровню. Запустите «Расчёт» ещё раз.",
+                            "The subs were level matched after it. Start the run again."),
+                         t2("Открыть «Расчёт»", "Open Run"), go="opt"))
     if p.matched or old:
         return out
     for mode in ("mlp", "near"):
@@ -148,10 +148,10 @@ def advise(p) -> list[dict]:
     if not p.measurements:
         return [_item("todo", "Начните с замеров",
                       "Замерьте каждый саб отдельно и все вместе на главном месте, затем ещё в 1–2 точках. "
-                      "Или добавьте файлы REW на первой вкладке.")] + ([] if len(p.subs) < 2 or p.matched else [
+                      "Или добавьте файлы REW: «Замеры» → «Файлы и кривые».")] + ([] if len(p.subs) < 2 or p.matched else [
                           _item("todo", t2("Сначала выровняйте уровни сабов", "Match the sub levels first"),
-                                t2("Лучше сделать это до замеров, тогда не придётся пересчитывать. Окно на первой вкладке, под точками.",
-                                   "Best done before measuring, so nothing has to be recomputed. The window is on the first tab, below the positions."),
+                                t2("Лучше сделать это до замеров, тогда не придётся пересчитывать. Это шаг «Уровни».",
+                                   "Best done before measuring, so nothing has to be recomputed. This is the Levels step."),
                                 **_open_levels())])
     if mlp not in pids:
         miss = [x["name"] for x in p.subs if p.find(mlp, f"sub:{x['id']}") is None] if mlp else []
@@ -215,12 +215,12 @@ def advise(p) -> list[dict]:
         if x.get("sealed") and kind in ("ported", "steep"):
             out.append(_item("error" if lt else "warn", t2(f"«{x['name']}» отмечен закрытым, но не похож на закрытый", f"“{x['name']}” is marked sealed but does not look sealed"),
                              (t2("У диффузора виден провал, как у фазоинвертора. ", "The cone shows a dip, as in a ported box. ") if kind == "ported" else t2("Спад внизу слишком крутой: похоже на встроенный фильтр. ", "The roll-off is too steep: it looks like a built-in filter. "))
-                             + t2("Linkwitz transform в таком сабе опасен для динамика. Проверьте галочку «Закрытый» на странице «Замеры».", "A Linkwitz transform is dangerous for the driver in such a sub. Check the Sealed box on the Measurements page."),
+                             + t2("Linkwitz transform в таком сабе опасен для динамика. Проверьте галочку «Закрытый» на шаге «Подготовка».", "A Linkwitz transform is dangerous for the driver in such a sub. Check the Sealed box on the Preparation step."),
                              t2("Выключить Linkwitz transform", "Turn the Linkwitz transform off") if lt else None, (lambda q, sid=x["id"]: setattr(q.constraints[sid], "lt", None)) if lt else None))
         elif not x.get("sealed") and kind == "sealed":
             out.append(_item("info", t2(f"«{x['name']}» похож на закрытый", f"“{x['name']}” looks sealed"),
-                             t2("Провала от порта у диффузора нет. Если это закрытый ящик, отметьте «Закрытый» на странице «Замеры».", "There is no port dip at the cone. If the box is sealed, tick Sealed on the Measurements page."),
-                             label=t2("Открыть «Замеры»", "Open Measurements"), go="meas"))
+                             t2("Провала от порта у диффузора нет. Если это закрытый ящик, отметьте «Закрытый» на шаге «Подготовка».", "There is no port dip at the cone. If the box is sealed, tick Sealed on the Preparation step."),
+                             label=t2("Открыть «Подготовку»", "Open Preparation"), go="prep"))
         if not x.get("sealed") and r and r.get("subsonic_hz") and not c.subsonic_hz and (dev is None or dev["hpf"]):
             v, nb = r["subsonic_hz"], r.get("noboost_below", 0)
 
@@ -232,7 +232,7 @@ def advise(p) -> list[dict]:
 
     scn = next((x for x in p.scenarios if x["name"] == p.selected), None)
     if scn is None or scn.get("pending"):
-        out.append(_item("todo", "Можно считать", "Данных для расчёта достаточно. Запустите «Оптимизацию» или сразу «Фидбэк EQ»."))
+        out.append(_item("todo", "Можно считать", "Данных для расчёта достаточно. Запустите «Расчёт» или сразу «Фидбэк EQ» на шаге «Проверка»."))
         return out
     if len(scn["params"]) != len(p.subs):
         return out

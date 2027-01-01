@@ -10,6 +10,8 @@ from importlib import metadata
 HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else SPECPATH      # noqa: F821
 # Python packages inside the program: name on PyPI -> name of the file with the text
 PACKAGES = {"numpy": "NumPy (with OpenBLAS)", "pyqtgraph": "pyqtgraph", "sounddevice": "python-sounddevice", "cffi": "cffi", "pycparser": "pycparser"}
+if not sys.platform.startswith("linux"):         # in Linux the link to the miniDSP needs no library
+    PACKAGES["hidapi"] = "hidapi"
 
 
 def package_text(name):

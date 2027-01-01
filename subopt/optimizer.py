@@ -92,6 +92,7 @@ class OptSettings:
     use_time: bool = False        # do not smear the bass in time: an all-pass stays only when it clearly helps
     seed: int = 1
     mains: dict | None = None     # blend with the main speakers (mains.py)
+    slots: int = 0                # how many filters one output of the device holds (0: no limit); the program sets it from Hardware
     device: dict | None = None    # Generic EQ: abilities and steps of the device (device.py); None: miniDSP
 
     def effective(self):
@@ -502,7 +503,24 @@ def fit_params(prob, params: list[dict]) -> list[dict]:
         params = fold(params)
     if not prob.dev:
         return copy.deepcopy(params)
+    prob = handed(prob, params, fit=True); prob = prob.variant([replace(c, n_ap=min(c.n_ap, len(p["allpass"]))) for c, p in zip(prob.cons, params)])      # no all-pass that was not there
     return prob.finish(np.clip(params_to_x(prob, params), prob.lo, prob.hi))
+
+
+def handed(prob: Problem, params, limits=None, fit=False) -> Problem:
+    """The same data where the PEQ gets the places of the all-pass filters that params does without.
+    limits: what the user allows, one per sub (None: the limits of prob). fit: only as many places as the bands of params need.
+
+    The number of filters of a sub stays the same, and a device never gets more PEQ bands than it has."""
+    out = []
+    for c, p in zip(limits or prob.cons, params):
+        a = len(p["allpass"]); k = min(c.n_ap - a, len(p["peq"]) - c.n_peq) if fit else c.n_ap - a
+        if prob.dev:
+            k = min(k, prob.dev["n_peq"] - c.n_peq)
+        elif prob.s.slots:                       # the Linkwitz transform sits among the same filters
+            k = min(k, prob.s.slots - bool(c.lt) - c.n_peq - (0 if fit else a))
+        k = max(k, 0); out.append(replace(c, n_ap=c.n_ap - k if fit else min(a, c.n_ap), n_peq=c.n_peq + k))
+    return prob if out == list(prob.cons) else prob.variant(out)
 
 
 def params_to_x(prob: Problem, params: list[dict]) -> np.ndarray:
@@ -543,7 +561,7 @@ def mlp_level(prob: Problem, params: list[dict]) -> float:
 def apply_level(prob: Problem, params: list[dict]):
     """Shift the gain of all subs equally so that the level at the main seat meets the target.
     The shape of the response, the seat spread and the cancellation do not change. Returns (params, info)."""
-    s = prob.s
+    s = prob.s; prob = handed(prob, params, fit=True)
     cur = mlp_level(prob, params)
     info = dict(level_before=cur, level=cur, level_target=None, level_short=0.0)
     if not s.use_level:
@@ -642,6 +660,21 @@ def drop_allpass(prob, params, stop=None):
     return prob, params
 
 
+def score(prob: Problem, params) -> float:
+    return float(prob.cost(params_to_x(prob, params)[None])[0])
+
+
+def use_idle(prob: Problem, params, stop=None):
+    """Put every idle PEQ band where it helps most, then fine-tune everything. Never returns something worse than params."""
+    x = np.clip(params_to_x(prob, params), prob.lo, prob.hi)
+    for o, nap, npq in prob.layout:
+        for i in range(o + 3 + 2 * nap, o + 3 + 2 * nap + 3 * npq, 3):
+            if abs(x[i + 1]) < 0.05:
+                C = np.stack([v.ravel() for v in np.meshgrid(np.geomspace(prob.lo[i], prob.hi[i], 24), (-8.0, -5.0, -3.0, -1.5, 1.5, 3.0), (1.0, 2.5, 6.0))], 1)
+                X = np.repeat(x[None], len(C) + 1, 0); X[1:, i:i + 3] = np.clip(C, prob.lo[i:i + 3], prob.hi[i:i + 3]); x = X[int(np.argmin(prob.cost(X)))]
+    q = prob.finish(polish(prob, x, stop)[0]); return min((params, q), key=lambda v: score(prob, v))
+
+
 def loose(prob: Problem, params):
     """The same data for settings with any number of filters and outside any limits: (problem, vector)."""
     q = copy.copy(prob); q.layout = []; x = []; q.dev = None; q.snap = lambda X: X
@@ -668,7 +701,7 @@ def around(prob: Problem, params, locks):
     What the user has switched off among "what may change" stays too. The shared PEQ is constant."""
     s = prob.s; t = prob.toggles; q = copy.copy(prob); q.s = replace(s, n_common=0, use_time=False, use_level=s.use_level and not any(k["gain"] for k in locks)); q.keep = True
     n = lambda on, have, want: max(have, want) if on else have
-    q.cons = [replace(c, n_ap=n(t["allpass"], len(p["allpass"]), c.n_ap), n_peq=n(t["peq"], len(p["peq"]), c.n_peq)) for c, p in zip(prob.cons, params)]
+    q.cons = [replace(c, n_ap=n(t["allpass"], len(p["allpass"]), min(c.n_ap, c.n_ap + c.n_peq - len(p["peq"]))), n_peq=n(t["peq"], len(p["peq"]), c.n_peq)) for c, p in zip(prob.cons, params)]      # a place that went to the PEQ is not free for an all-pass
     if q.dev:                                   # more bands than the device has: only what is there now
         q.cons = [replace(c, n_ap=max(len(p["allpass"]), min(c.n_ap, q.dev["n_ap"])), n_peq=max(len(p["peq"]), min(c.n_peq, q.dev["n_peq"]))) for c, p in zip(q.cons, params)]
     q.toggles = dict(t, allpass=True, peq=True); q._build_layout(); x = params_to_x(q, params); lo, hi = q.lo, q.hi
@@ -772,8 +805,8 @@ def _search_job(send, stop, prob, r, start_params, G, use_c, watch, every):
 class _News:
     """Joins the reports of several searches into one: how much is done and the best settings so far."""
 
-    def __init__(self, runs, per, progress, snapshot, stage):
-        self.runs, self.per, self.cb = runs, per, (progress, snapshot, stage); self.gen = {}; self.low = self.seen = np.inf; self.ended = 0
+    def __init__(self, runs, per, progress, snapshot, stage, seen=np.inf):
+        self.runs, self.per, self.cb = runs, per, (progress, snapshot, stage); self.gen = {}; self.low = self.seen = seen; self.ended = 0
 
     def __call__(self, r, kind, *a):
         progress, snapshot, stage = self.cb
@@ -792,40 +825,68 @@ class _News:
             self.seen = self.seen if early else fv; snapshot(prm, sum(self.gen.values()), flat, stsv)
 
 
-def run(prob: Problem, progress=None, stop=None, start_params=None, generations=None, snapshot=None, every=20, stage=None) -> dict:
-    """start_params: begin the search from these parameters (used by the feedback loop).
-
-    With a shared PEQ the search goes in steps: the subs' own filters (above all, the subs must not cancel each other and the seats must be alike),
-    the shared PEQ on the sum, the own filters again with the shared one in place, the shared one again. Fine tuning follows.
-    The restarts are independent. They run side by side in copies of the program, or here one after another; the result is the same."""
-    s = prob.s; t0 = time.time(); runs = max(1, s.restarts); G = generations or s.generations
-    use_c = bool(s.common) and s.n_common > 0 and int(s.common.get("n", 0)) > 0 and prob.toggles["peq"]
-    if not use_c and start_params is not None and common_of(start_params) and not s.common:
-        start_params = fold(start_params)       # there is no shared place any more
-    per = sum(max(1, int(G * k)) for _w, k in _plan(use_c, start_params)); found = None; n = pool.workers(runs)
+def _find(prob, start_params, G, use_c, progress, stop, snapshot, every, stage, seen=np.inf):
+    """All independent searches. Returns the best settings, or None when it was stopped before there were any.
+    seen: the score of settings that are on the screen already; only better ones are shown."""
+    s = prob.s; runs = max(1, s.restarts); per = sum(max(1, int(G * k)) for _w, k in _plan(use_c, start_params)); found = None; n = pool.workers(runs)
     if n:
         a = time.perf_counter(); prob.cost(np.repeat(prob.encode_identity()[None], candidates(s.pop_factor, int((prob.hi > prob.lo).sum())), 0))
         n = n if (time.perf_counter() - a) * per * runs > 1.5 else 0        # starting the copies takes about a second: a short run is quicker here
     if n:
         try:
             with pool.Pool(n) as p:
-                found = p.run(_search_job, ((prob, r, start_params, G, use_c, snapshot is not None, every) for r in range(runs)), _News(runs, per, progress, snapshot, stage), stop)
+                found = p.run(_search_job, ((prob, r, start_params, G, use_c, snapshot is not None, every) for r in range(runs)), _News(runs, per, progress, snapshot, stage, seen), stop)
         except pool.Unavailable:
             found = None
     if found is None:
-        news = _News(runs, per, progress, snapshot, stage); found = []
+        news = _News(runs, per, progress, snapshot, stage, seen); found = []
         for r in range(runs):
             found.append(_search(prob, r, start_params, G, use_c, stop, lambda g, f: news(r, "progress", g, f), (lambda *a: news(r, "snapshot", *a)) if snapshot is not None else None, lambda k: news(r, "stage", k), every))
             if stop is not None and stop():
                 break
-    best = min((x for x in found if x is not None and x[0] is not None), key=lambda x: x[1], default=(None, 0))[0]
+    return min((x for x in found if x is not None and x[0] is not None), key=lambda x: x[1], default=(None, 0))[0]
+
+
+def _no_smear(prob, params, *how):
+    """Take out the all-pass filters that do not pay for themselves and give their places to the PEQ: first the freed bands go where they
+    help most, then a new pass starts from there. Returns (problem, params, how many bands each sub got)."""
+    G, use_c, progress, stop, snapshot, every, stage = how; limits = prob.cons; off = lambda: stop is not None and stop(); bands = lambda p: [q for _o, _a, q in p.layout]; had = bands(prob)
+
+    def trade(p, v):
+        p, v = drop_allpass(p, v, stop); w = handed(p, v, limits)
+        return (w, use_idle(w, v, stop)) if sum(bands(w)) > sum(had) and not off() else (p, v)
+    prob, params = trade(prob, params)
+    if bands(prob) != had and not off():
+        if stage is not None:
+            stage("again")
+        f = score(prob, params); more = _find(prob, params, G, use_c, progress, stop, snapshot, every, stage, f)
+        if more is not None:
+            p, v = trade(prob, more)
+            if score(p, v) < f:
+                prob, params = p, v
+    return prob, params, [b - a for a, b in zip(had, bands(prob))]
+
+
+def run(prob: Problem, progress=None, stop=None, start_params=None, generations=None, snapshot=None, every=20, stage=None) -> dict:
+    """start_params: begin the search from these parameters (used by the feedback loop).
+
+    With a shared PEQ the search goes in steps: the subs' own filters (above all, the subs must not cancel each other and the seats must be alike),
+    the shared PEQ on the sum, the own filters again with the shared one in place, the shared one again. Fine tuning follows.
+    The restarts are independent. They run side by side in copies of the program, or here one after another; the result is the same."""
+    s = prob.s; t0 = time.time(); G = generations or s.generations
+    use_c = bool(s.common) and s.n_common > 0 and int(s.common.get("n", 0)) > 0 and prob.toggles["peq"]
+    if not use_c and start_params is not None and common_of(start_params) and not s.common:
+        start_params = fold(start_params)       # there is no shared place any more
+    if start_params is not None:
+        prob = handed(prob, start_params, fit=True)
+    best = _find(prob, start_params, G, use_c, progress, stop, snapshot, every, stage)
     if best is None:
         best = prob.finish(prob.encode_identity())
-    params = best
+    params = best; moved = []
     if s.use_time and prob.toggles["allpass"]:
-        prob, params = drop_allpass(prob, params, stop)
+        prob, params, moved = _no_smear(prob, params, G, use_c, progress, stop, snapshot, every, stage)
     params, lvl = apply_level(prob, params); m = report(prob, prob.metrics(params_to_x(prob, params)[None]), reliability(prob, params), lvl, round(time.time() - t0, 1))
-    return dict(params=params, stopped=bool(stop is not None and stop()), metrics=m, positions=prob.pos_ids)
+    return dict(params=params, stopped=bool(stop is not None and stop()), metrics=m, positions=prob.pos_ids, moved=moved)
 
 
 def report(prob, m, near=None, lvl=None, seconds=0.0) -> dict:

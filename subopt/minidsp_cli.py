@@ -1,7 +1,7 @@
 """Uploading filters to the miniDSP through the open program minidsp-rs (the `minidsp` command).
 
 How it works:
-* Lime Align does not work with USB itself. It writes a text file with minidsp-rs commands and starts
+* Here Lime Align does not work with USB itself (the built-in link is in minidsp_usb.py). It writes a text file with minidsp-rs commands and starts
   one executable, whose path you gave in the settings, with the argument `-f <file>`.
   No command shell, no network. The command file can be looked at in advance
   (the Show commands button): it holds only numbers and output numbers.

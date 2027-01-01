@@ -121,16 +121,16 @@ class Chart(pg.PlotWidget):
     def __init__(self, ylabel="", unit="дБ", decimals=1, logx=True, xunit=None, key="", part="", smooth=None, master=None, menu=True, legend=True, renew=False, marks=True):
         """key: under this name the look is remembered; smooth: the usual smoothing 1/N octave, if the chart smooths by itself; master: the chart whose look this one follows;
         part: tells charts with one key apart (before and after); renew: the page makes a new chart for every redraw; marks: vertical marks and notes make sense here."""
-        super().__init__(**({"axisItems": {"bottom": HzAxis("bottom")}} if logx else {}), background=B.PANEL)
+        super().__init__(**({"axisItems": {"bottom": HzAxis("bottom")}} if logx else {}), background=B.PLOT)
         self.logx, self.xunit = logx, xunit or t("Гц", "Hz"); self.unit, self.dec, self.key, self.smooth, self.master = unit, decimals, key, smooth, master
         self.st = master.st if master else STORE.setdefault(key, {}) if key else {}; self.run = RUN.setdefault(key + part, {}) if key else {}; self.named, self.renew, self.with_marks = legend, renew, marks and logx; self.out = lambda y: y      # out: from the units of the drawing to those of the text
         pi = self.getPlotItem(); pi.showGrid(x=True, y=True, alpha=0.24); pi.hideButtons(); pi.setMenuEnabled(False)
         for s in ("left", "bottom"):
-            ax = pi.getAxis(s); ax.setPen(pg.mkPen(B.LINE)); ax.setTextPen(pg.mkPen(B.MUTED))
+            ax = pi.getAxis(s); ax.setPen(pg.mkPen(B.LINE)); ax.setTickPen(pg.mkPen(B.GRID)); ax.setTextPen(pg.mkPen(B.MUTED))
         pi.getAxis("left").setWidth(52)
         if ylabel:
             self.setLabel("left", ylabel, color=B.MUTED)
-        self.lines = []; self.dashed = {}; self.drawn = []; self.reader = None; self.explain = None; self.home = None; self.links = []; self.grips = []
+        self.lines = []; self.dashed = {}; self.drawn = []; self.reader = None; self.explain = None; self.home = None; self.links = []; self.grips = []; self.beside = []        # beside: other charts with the same frequencies, only the vertical line is shared with them
         self.params = None                       # page function (frequency, level or None) -> list of param()
         self.on_change = None                    # page function that draws everything again
         self.on_hide = None                      # page function (key, show) if hiding is kept by the page itself
@@ -317,7 +317,7 @@ class Chart(pg.PlotWidget):
     # ---- notes: they belong to the project
     def notes(self):
         for f, s in HOOK["notes"](self.key) if self.key else ():
-            c = QtGui.QColor(B.WARN); c.setAlpha(150); ln = pg.InfiniteLine(math.log10(f), angle=90, pen=pg.mkPen(c, width=1, style=Qt.PenStyle.DotLine), label=s.replace("{", "(").replace("}", ")"), labelOpts=dict(position=0.94, color=B.WARN, fill=pg.mkBrush(QtGui.QColor(B.PANEL)), movable=False)); ln.setZValue(8); self.addItem(ln, ignoreBounds=True)
+            c = QtGui.QColor(B.WARN); c.setAlpha(150); ln = pg.InfiniteLine(math.log10(f), angle=90, pen=pg.mkPen(c, width=1, style=Qt.PenStyle.DotLine), label=s.replace("{", "(").replace("}", ")"), labelOpts=dict(position=0.94, color=B.WARN, fill=pg.mkBrush(QtGui.QColor(B.PLOT)), movable=False)); ln.setZValue(8); self.addItem(ln, ignoreBounds=True)
 
     def ask_note(self, f, old=None):
         s, ok = W.QInputDialog.getText(self, B.APP, t(f"Заметка на {f:.0f} Гц:", f"Note at {f:.0f} Hz:"), text=old[1] if old else "")
@@ -395,7 +395,7 @@ class Chart(pg.PlotWidget):
             p.end()
 
     def _hide(self):
-        for c in [self] + self.links:
+        for c in [self] + self.links + self.beside:
             c.aim(None); c.tip.hide()
 
     def _moved(self, pos):
@@ -404,7 +404,7 @@ class Chart(pg.PlotWidget):
             return self._hide()
         q = vb.mapSceneToView(pos); x, y = q.x(), q.y(); f = 10 ** x if self.logx else x
         self.aim(x, y)
-        for c in self.links:                         # the same frequency on the neighbouring chart
+        for c in self.links + self.beside:           # the same frequency on the neighbouring chart
             c.aim(x)
         if self.reader:
             rows = self.reader(f, y)
@@ -602,7 +602,7 @@ class Grip(pg.GraphicsObject):
         p = QtGui.QPainterPath(); p.addRect(QtCore.QRectF(-self.R, -self.height, 2 * self.R, self.height)); q = QtGui.QPainterPath(); q.addRect(self.cap().adjusted(-3, -3, 3, 3)); return p.united(q)
 
     def paint(self, p, *_a):
-        p.setRenderHint(p.RenderHint.Antialiasing); c = self.cap(); hot = self.hot or self.drag; col = QtGui.QColor(B.ACC); p.setPen(QtGui.QPen(col, 1.6)); p.setBrush(col if hot else QtGui.QColor(B.PANEL)); p.drawRoundedRect(c, c.height() / 2, c.height() / 2); p.setPen(QtGui.QPen(QtGui.QColor(B.BG) if hot else col, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)); p.setBrush(Qt.BrushStyle.NoBrush); m = c.center()
+        p.setRenderHint(p.RenderHint.Antialiasing); c = self.cap(); hot = self.hot or self.drag; col = QtGui.QColor(B.ACC); p.setPen(QtGui.QPen(col, 1.6)); p.setBrush(col if hot else QtGui.QColor(B.PLOT)); p.drawRoundedRect(c, c.height() / 2, c.height() / 2); p.setPen(QtGui.QPen(QtGui.QColor(B.BG) if hot else col, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)); p.setBrush(Qt.BrushStyle.NoBrush); m = c.center()
         for s in (-1, 1):
             p.drawPolyline([QtCore.QPointF(m.x() + s * 3.5, m.y() - 3.5), QtCore.QPointF(m.x() + s * 7, m.y()), QtCore.QPointF(m.x() + s * 3.5, m.y() + 3.5)])
         if self.drag:

@@ -19,7 +19,7 @@ FS = ["44100", "48000", "88200", "96000", "176400", "192000"]
 
 class ExportPage(DockPage):
     def __init__(self, app):
-        super().__init__(app); c = W.QWidget(); c.setObjectName("page"); sc = W.QScrollArea(); sc.setWidgetResizable(True); sc.setFrameShape(W.QFrame.Shape.NoFrame); sc.setWidget(c); sc.setStyleSheet(f"QScrollArea {{ background: {B.BG}; }}"); self.setCentralWidget(sc); g = W.QGridLayout(c); g.setContentsMargins(12, 12, 12, 12); g.setSpacing(8)
+        super().__init__(app); c = W.QWidget(); c.setObjectName("page"); sc = W.QScrollArea(); sc.setWidgetResizable(True); sc.setFrameShape(W.QFrame.Shape.NoFrame); sc.setWidget(c); sc.setStyleSheet(f"QScrollArea {{ background: {B.BG}; }}"); self.setCentralWidget(sc); o = W.QVBoxLayout(c); o.setContentsMargins(24, 16, 24, 16); o.setSpacing(12); o.addLayout(self.head(t("Экспорт", "Export"))); g = W.QGridLayout(); g.setSpacing(8); o.addLayout(g, 1)
         self.scn = combo([]); self.scn.setMinimumWidth(200); self.fs = combo(FS, tip=t("Внутренняя частота вашего DSP, под неё считаются биквады. miniDSP 2x4 HD — 96000", "The internal rate of your DSP; biquads are computed for it. miniDSP 2x4 HD is 96000")); self.seen = None
         g.addLayout(row(label(t("Сценарий", "Scenario"), "muted"), self.scn, label(t("Частота DSP, Гц", "DSP rate, Hz"), "muted"), self.fs, None), 0, 0, 1, 2)
         f, a = frame(t("Фильтры в файлы", "Filters to files")); g.addWidget(f, 1, 0); self.fv = {}
@@ -29,7 +29,7 @@ class ExportPage(DockPage):
         f, a = frame(t("Графики и данные", "Charts and data")); g.addWidget(f, 1, 1); self.gv = {}
         for k, n in (("points", t("АЧХ до и после по точкам", "Responses before and after, per position")), ("filters", t("АЧХ фильтров", "Filter responses")), ("data", t("Расчётные АЧХ, CSV", "Computed responses, CSV"))):
             self.gv[k] = check(n, k != "data"); a.addWidget(self.gv[k])
-        self.fmt = combo(["png", "svg"]); a.addLayout(row(label(t("Формат", "Format"), "muted"), self.fmt, None)); a.addStretch(1); a.addLayout(row(button(t("Сохранить графики", "Save charts"), self.charts, "go"), None))
+        self.fmt = combo(["png", "svg"]); a.addLayout(row(label(t("Формат", "Format"), "muted"), self.fmt, None)); a.addStretch(1); a.addLayout(row(button(t("Сохранить графики", "Save charts"), self.charts), None))
         f, a = frame(t("Шаблон настроек", "Settings template")); g.addWidget(f, 2, 0); a.addWidget(label(t("Всё, кроме замеров: сабы и выходы, точки, пределы, настройки расчёта и оборудования. Можно применить к новому проекту.", "Everything except measurements: subs and outputs, positions, limits, run and hardware settings. Can be applied to a new project."), "muted", True)); a.addStretch(1)
         a.addLayout(row(button(t("Сохранить шаблон", "Save template"), self.tpl_save), button(t("Загрузить шаблон", "Load template"), self.tpl_load), None))
         f, a = frame(t("История версий", "Version history")); g.addWidget(f, 2, 1); self.hist = W.QListWidget(); self.hist.setStyleSheet(f"background: {B.FIELD}; border: 1px solid {B.LINE}; border-radius: 6px;"); a.addWidget(self.hist); a.addLayout(row(button(t("Вернуть эту версию", "Restore this version"), self.restore_), None)); g.setRowStretch(2, 1); g.setColumnStretch(0, 1); g.setColumnStretch(1, 1)
@@ -120,7 +120,7 @@ class ExportPage(DockPage):
         except Exception as e:                  # noqa: BLE001
             W.QMessageBox.warning(self, B.APP, tr(str(e))); return
         if isinstance(hw, dict) and self.app.yes(t("Применить и настройки оборудования из шаблона?", "Apply the hardware settings from the template too?")):
-            exe = self.app.cfg.hw["exe"]; self.app.cfg.hw.update({k: v for k, v in hw.items() if k in H.HW_DEFAULT}); self.app.cfg.hw["exe"] = exe      # the path to a program is never taken from someone else's file
+            keep = {k: self.app.cfg.hw[k] for k in ("exe", "link")}; self.app.cfg.hw.update({k: v for k, v in hw.items() if k in H.HW_DEFAULT}); self.app.cfg.hw.update(keep)      # the path to a program and the way to reach the device are never taken from someone else's file
             self.app.hw_changed()
         self.app.changed()
 

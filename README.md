@@ -7,7 +7,7 @@
 <p align="center">Free · Windows and Linux · Offline · English and Russian<br>
 <a href="https://github.com/SubstituteCrane/LimeAlign/releases">Download</a> · <a href="#a-typical-session">How to use it</a> · <a href="#without-a-minidsp">Without a miniDSP</a> · <a href="README.ru.md">По-русски</a></p>
 
-![Optimization: the bass before the filters (dashed) and after them (white)](docs/optimization.png)
+![The Run step: the bass before the filters (dashed) and after them (white)](docs/optimization.png)
 
 > **Beta.** So far it has been tested mostly on the built-in simulator, so reports from real rooms are very welcome. Save your miniDSP configuration to a file first and start at low volume: filters cannot be read back from a miniDSP.
 
@@ -46,13 +46,16 @@ Before every write the program asks and shows the preset number. Outputs without
 
 *The simulator with a hidden error added on purpose: one output is 1.6 ms late and 2 dB quieter. Round 1 finds the mismatch, round 2 matches the prediction.*
 
-The connection goes through [minidsp-rs](https://github.com/mrene/minidsp-rs), a separate free program. Lime Align starts it, and it talks to the device.
+Choose the link in Settings:
+
+- **[minidsp-rs](https://github.com/mrene/minidsp-rs)**, a separate free program. Lime Align starts it, and it talks to the device. This is the default.
+- **Built-in link**, for the miniDSP 2x4 HD only. Nothing to install. It is new and has not been tested on a real device yet, so make the first write to a spare preset with the amplifiers off. The protocol comes from minidsp-rs (Apache-2.0), rewritten in Python. On Linux the `.deb` package sets up USB access by itself; with the `.tar.gz`, copy `70-limealign-minidsp.rules` from the `_internal` folder to `/etc/udev/rules.d` once and plug the miniDSP in again.
 
 | | |
 |---|---|
 | Designed for | miniDSP 2x4 HD |
 | Subs controlled automatically | up to 4, on outputs 1 to 4 |
-| Other models | those supported by minidsp-rs may work, but have not been tested. Set the right DSP rate in Hardware |
+| Other models | those supported by minidsp-rs may work, but have not been tested. Set the right DSP rate in Settings |
 
 ## Without a miniDSP
 
@@ -68,6 +71,8 @@ The calculation is the same. Only the way the filters reach your equalizer chang
 
 ### Measurement
 
+- **Room plan**: place the subs and the seats on it, and the program shows where the microphone goes next.
+- **Levels**: the subs are compared frequency by frequency. Turn the loud ones down, the quiet ones up, or type your own gains.
 - Built-in sweep measurement with a USB microphone such as a UMIK, with a timing reference so the delays are real.
 - A wake-up tone before every sweep. The program checks that the sub plays from the very start and that the timing chirp was really heard, and stops if not.
 - Two calibration files: 90° for the seats and 0° for close to the cone. The program picks the right one.
@@ -75,13 +80,14 @@ The calculation is the same. Only the way the filters reach your equalizer chang
 - Checks the files and warns about missing phase, smoothing, a missing timing reference or a cut tail.
 - Shows a running graph of what the microphone hears, with the background noise and overload. Nothing is recorded.
 - Notices when the receiver volume was changed between measurements.
-- Guides you through all the seats in the right order. For every seat you see exactly the measurements that the run will use, and what is still missing.
+- Guides you through all the seats in the right order. A table of seats and subs shows all measurements at once: what is there and what is still missing.
 - WASAPI exclusive mode on Windows, to bypass the system mixer.
 
-![Measurements page](docs/measurements.png)
+![The Measurements step: the room plan and the table of measurements](docs/measurements.png)
 
-### Optimization
+### Run
 
+- The settings read as one sentence above the chart: the goal, the range, what may change. Click the underlined words to change them, or press the wrench button for all settings at once.
 - Finds delay, polarity, all-pass, PEQ and gain for all subs at once. You choose what may change.
 - Weighs three goals: a flat response at the main seat, small differences between seats, and as little cancellation between the subs as possible. Ready modes or your own weights.
 - Limits for each sub: maximum boost and cut, no boost below a frequency, subsonic, number of filters, delay.
@@ -90,7 +96,7 @@ The calculation is the same. Only the way the filters reach your equalizer chang
 - **Fine tuning** follows the search and polishes all the numbers at once.
 - **Importance** of each seat: the sofa can count more than the chair in the corner.
 - **Reliability**: shows what happens to the result if the microphone moves by 5–10 cm.
-- **Do not smear in time**: an option that keeps an all-pass only when it clearly helps.
+- **Do not smear in time**: an option that keeps an all-pass only when it clearly helps. The PEQ gets the places of the ones taken out.
 - **Filters by hand**: drag the bands with the mouse and see the response of the whole system change at once. Lock what you like and let the program find the rest. The original scenario is never touched.
 - **Causes**: the largest peaks and dips are labelled. You see whether the subs cancel each other there, which can be fixed, or the room does it, which a filter cannot fix.
 - **Phase view** shows where the subs help each other and where they cancel.
@@ -138,9 +144,9 @@ The bundled example has two subs and three seats. One run with the shared PEQ gi
 
 | | Before | After |
 |---|---|---|
-| Deviation from flat at the main seat, 20–120 Hz | 4.8 dB | 0.6 dB |
+| Deviation from flat at the main seat, 20–120 Hz | 4.8 dB | 0.7 dB |
 | Difference between the seats | 2.0 dB | 1.5 dB |
-| Strongest cancellation between the subs | 8.9 dB | 1.4 dB |
+| Strongest cancellation between the subs | 8.9 dB | 1.3 dB |
 
 Your room will give different numbers. Some things no filter can fix: a deep dip caused by the room itself is better solved by moving a sub or the seat. The program says so instead of pouring power into the dip.
 
@@ -148,19 +154,23 @@ Your room will give different numbers. Some things no filter can fix: a deep dip
 
 - Two or more subwoofers. One also works, for PEQ only.
 - A measurement microphone, or measurements made in REW.
-- For automatic control: a miniDSP with [minidsp-rs](https://github.com/mrene/minidsp-rs), or Equalizer APO.
+- For automatic control: a miniDSP 2x4 HD, another miniDSP with [minidsp-rs](https://github.com/mrene/minidsp-rs), or Equalizer APO.
 - Windows, or Ubuntu 22.04 or newer. Other 64-bit Linux systems can use the `.tar.gz`.
 
 ## A typical session
 
-1. **Prepare.** Crossovers on the subs at maximum, room correction in the receiver off, volume set and not touched again. The program has a checklist.
-2. **Match the levels** of the subs. They are compared frequency by frequency, so one room peak does not decide. You can also type your own gains.
-3. **Measure** the side seats first and the main seat last. Leave the microphone there.
-4. **Run** the optimization and look at the prediction.
-5. **Upload**, or start **Feedback EQ** and let the program measure and correct.
-6. **Restore the crossover** in the receiver, blend with the speakers and run room correction on the receiver, if it has one. To it, your subs are now one even sub.
+The five steps are on the left, each showing what is already done. The main button at the bottom always says what to do next.
 
-To look around first, press **?** at the top right, then *Open the example*. To try the upload and feedback as well, press the gear, allow access and choose *Simulator*.
+1. **Preparation.** Crossovers on the subs at maximum, room correction in the receiver off, volume set and not touched again. The checklist is on the same page.
+2. **Levels.** The program measures the subs in turn and shows the difference. One room peak does not decide. Choose how to match them.
+3. **Measurements.** The side seats first and the main seat last. Leave the microphone there.
+4. **Run.** Press *Run*, look at the prediction and upload the filters.
+5. **Verification.** Feedback EQ measures what came out and corrects it. A plain verification measurement is there too.
+6. **At the end, restore the crossover** in the receiver, blend with the speakers and run room correction on the receiver, if it has one. To it, your subs are now one even sub.
+
+![The Levels step: one sub is 4 dB louder than the other](docs/levels.png)
+
+To look around first, click the project name at the top and choose *Open the example*. To try the upload and feedback as well, press *Turn on the simulator* at the bottom of the Preparation step.
 
 ## Download
 
@@ -187,7 +197,7 @@ The program takes the measurement of each sub with phase and adds them up as the
 - Needs no administrator rights.
 - Hardware access is off until you turn it on.
 - Limits on boost, a subsonic filter and warnings about risky settings help protect the drivers, but the volume is up to you.
-- During a calculation the program starts copies of itself to use all processor cores. They get numbers and return numbers, and close when the run ends. Apart from that it only ever starts `minidsp-rs`, the tool you point it to.
+- During a calculation the program starts copies of itself to use all processor cores. They get numbers and return numbers, and close when the run ends. Apart from that it only ever starts `minidsp-rs`, the tool you point it to. With the built-in link it does not start that either.
 - `check_safety.py` scans the source for network access and dangerous calls.
 - Settings are kept in `.limealign_qt.json` in your home folder, and each project in a single `.limealign` file.
 

@@ -77,7 +77,7 @@ class LtDialog(W.QDialog):
             if self.box in ("ported", "steep"):
                 col = B.BAD; x.append(t("Замер не похож на закрытый саб. Linkwitz transform здесь опасен для динамика.", "The measurement does not look like a sealed sub. A Linkwitz transform is dangerous for the driver here."))
             if dev and not dev["lt"]:
-                col = B.WARN; x.append(t("В описании вашего эквалайзера Linkwitz transform не отмечен, поэтому он не будет учтён. Отметьте его в «Оборудовании», если устройство это умеет.", "Your equalizer's description has no Linkwitz transform, so it will not be used. Tick it in Hardware if the device can do it."))
+                col = B.WARN; x.append(t("В описании вашего эквалайзера Linkwitz transform не отмечен, поэтому он не будет учтён. Отметьте его в «Настройках», если устройство это умеет.", "Your equalizer's description has no Linkwitz transform, so it will not be used. Tick it in Settings if the device can do it."))
         else:
             x.append(t("Выключен.", "Off."))
         self.info.setText("\n\n".join(x)); self.info.setStyleSheet(f"color: {col};")

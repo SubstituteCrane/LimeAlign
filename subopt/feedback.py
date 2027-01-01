@@ -230,7 +230,7 @@ def run(project, rig, cfg: FeedbackCfg, start_params=None, progress=None, stop=N
         on_data("params", it, mlp, None, f, None, None)
         check()
     pids, mp = project.opt_inputs()
-    prob = O.Problem(mp, pids, subs, mlp, cons, s, project.pos_weights())
+    prob = O.handed(O.Problem(mp, pids, subs, mlp, cons, s, project.pos_weights()), params, fit=True)
     x = O.params_to_x(prob, params)
     m = prob.metrics(x[None]); base = prob.baseline()
     last = iters[-1]

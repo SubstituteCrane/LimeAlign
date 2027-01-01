@@ -23,9 +23,9 @@ NONE = "—"
 class AnalysisPage(DockPage):
     def __init__(self, app):
         super().__init__(app); self.A = self.Bb = None; self.was_zone = False; self.opts = []; self.lastsel = None; self.tones = {}; self.keep = {}
-        c = W.QWidget(); c.setObjectName("page"); v = W.QVBoxLayout(c); v.setContentsMargins(12, 12, 12, 0); v.setSpacing(8)
+        c = W.QWidget(); c.setObjectName("page"); v = W.QVBoxLayout(c); v.setContentsMargins(24, 16, 24, 0); v.setSpacing(8)
         self.kind = Segments([("imp", t("Импульс", "Impulse")), ("water", t("Водопад", "Waterfall")), ("spec", t("Спектрограмма", "Spectrogram")), ("t60", "T60"), ("c80", "C80"), ("gd", t("Групповая задержка", "Group delay")), ("harm", t("Гармоники", "Harmonics")), ("zone", t("Карта зоны", "Zone map"))], "imp")
-        self.kind.changed.connect(lambda _k: self.show_kind()); v.addLayout(row(self.kind, None, ask(app, "charts")))
+        self.kind.changed.connect(lambda _k: self.show_kind()); v.addLayout(self.head(t("Анализ", "Analysis"), ask(app, "charts"))); v.addLayout(row(self.kind, None))
         self.pos, self.what, self.a, self.b = combo([], fn=self.picked), combo([], fn=self.picked), combo([], fn=self.compute), combo([], fn=self.compute)
         [x.setSizeAdjustPolicy(W.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon) or x.setMinimumContentsLength(n) for x, n in ((self.a, 17), (self.b, 17), (self.pos, 8), (self.what, 8))]; self.la, self.lb = label(t("До", "Before"), "muted"), label(t("После", "After"), "muted")
         self.span = combo(["300", "500", "800", "1200"], 1, self.draw); self.lsp = label(t("Показать, мс", "Show, ms"), "muted"); self.wave = Segments([("wave", t("Волна", "Wave")), ("env", t("Огибающая", "Envelope"))], "wave"); self.wave.changed.connect(lambda _k: self.draw())
@@ -380,7 +380,7 @@ class AnalysisPage(DockPage):
             a = np.array(span); c.view(a[:, 0].min(), a[:, 1].max(), a[:, 2].min(), a[:, 3].max())
         for c in chs:                            # the verticals are shared, but the scale and the frequency line are separate for each
             c.links = [x for x in chs if x is not c]
-        self.info.setText(self.quiet(loud) + f"<p style='color:{B.MUTED}'>" + (t("Серая область — шум комнаты: искажения под ней не видны. ", "The grey area is room noise: distortion below it cannot be seen. ") if loud else "") + (t("Линию частоты можно тянуть. ", "The frequency line can be dragged. ") if got else t("Гармоники берутся из встроенных замеров: сделайте замер саба на странице «Микрофон» или сыграйте тон. В файлах REW их нет. ", "Harmonics come from built-in measurements: measure a sub on the Microphone page or play a tone. REW files do not contain them. "))
+        self.info.setText(self.quiet(loud) + f"<p style='color:{B.MUTED}'>" + (t("Серая область — шум комнаты: искажения под ней не видны. ", "The grey area is room noise: distortion below it cannot be seen. ") if loud else "") + (t("Линию частоты можно тянуть. ", "The frequency line can be dragged. ") if got else t("Гармоники берутся из встроенных замеров: сделайте замер саба на шаге «Замеры» или сыграйте тон. В файлах REW их нет. ", "Harmonics come from built-in measurements: measure a sub on the Measurements step or play a tone. REW files do not contain them. "))
                           + t("Ориентир: −20 дБ — это 10 %, −30 дБ — около 3 %. На самом низу 10 % часто не слышно, а третья гармоника и выше выдают саб сильнее второй. На месте слушателя комната усиливает одни гармоники и гасит другие, поэтому честнее мерить у диффузора. Уровень меняет всё: сравнивайте при одинаковом.",
                               "A guide: −20 dB is 10 %, −30 dB about 3 %. At the very bottom 10 % is often inaudible, while the third harmonic and above give the sub away more than the second. At the seat the room boosts some harmonics and cancels others, so measuring at the cone is fairer. Level changes everything: compare at the same one.") + "</p>")
 

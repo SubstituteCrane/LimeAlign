@@ -15,6 +15,8 @@ Allowed exceptions, for work with the hardware and only in their own files:
 * subopt/minidsp_cli.py may start one program, minidsp-rs, whose path you
   gave yourself. The check makes sure it is started with a list of arguments and shell=False
   (without the Windows command line).
+* subopt/minidsp_usb.py may load hid (hidapi) and select, both only inside a function: the built-in link to a
+  miniDSP 2x4 HD over USB. It opens only devices with the USB number 2752:0011.
 Any other file with such calls is an error.
 """
 import ast
@@ -41,6 +43,7 @@ ALLOWED_IMPORTS = {"numpy", "PySide6", "pyqtgraph", "limeqt", "platform", "trace
 SAFE_SAVE = {os.path.join("limeqt", "hw.py"), os.path.join("limeqt", "main.py")}
 HW_AUDIO = os.path.join("subopt", "audio_io.py")
 HW_DSP = os.path.join("subopt", "minidsp_cli.py")
+HW_USB = os.path.join("subopt", "minidsp_usb.py")
 HW_DPI = os.path.join("subopt", "hidpi.py")
 DPI_CALLS = {"SetProcessDpiAwareness", "SetProcessDPIAware"}
 
@@ -84,6 +87,12 @@ def check_file(path, rel=""):
                         problems.append(f"{path}:{node.lineno}: звуковая карта (sounddevice) вне audio_io.py")
                     elif id(node) not in lazy:
                         problems.append(f"{path}:{node.lineno}: sounddevice должен загружаться только внутри функции")
+                    continue
+                if top in ("hid", "select"):
+                    if rel != HW_USB:
+                        problems.append(f"{path}:{node.lineno}: доступ к USB ({top}) вне minidsp_usb.py")
+                    elif id(node) not in lazy:
+                        problems.append(f"{path}:{node.lineno}: {top} должен загружаться только внутри функции")
                     continue
                 if top == "subprocess" and rel == HW_DSP and isinstance(node, ast.Import):
                     continue
@@ -165,6 +174,7 @@ def main():
     print("\nЧисто: нет сетевых модулей, eval/exec, удаления файлов.")
     print("Оборудование: звуковая карта — только в subopt/audio_io.py (по нажатию кнопки);")
     print("запуск программы — только minidsp-rs в subopt/minidsp_cli.py, списком аргументов, shell=False;")
+    print("USB — только miniDSP 2x4 HD (2752:0011) в subopt/minidsp_usb.py;")
     print("копии самой программы для расчёта — только в subopt/pool.py.")
 
 

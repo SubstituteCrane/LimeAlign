@@ -164,7 +164,7 @@ class PlacesWindow(W.QDialog):
     def run(self):
         if self.busy():
             self.ev.set(); self.b_run.setEnabled(False); return
-        self.asked = self.p; p = copy.copy(self.p); p.places = copy.copy(self.q); p.settings = copy.deepcopy(p.settings); p.settings.common = H.shared(self.app); self.ev.clear(); self.bar.setRange(0, 0)
+        self.asked = self.p; p = copy.copy(self.p); p.places = copy.copy(self.q); p.settings = copy.deepcopy(p.settings); H.places(self.app, p.settings); self.ev.clear(); self.bar.setRange(0, 0)
 
         def work():
             try:

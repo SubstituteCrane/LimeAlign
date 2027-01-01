@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import sys
 
-from PySide6 import QtWidgets as W
+from PySide6 import QtGui, QtWidgets as W
 from PySide6.QtCore import Qt
 
 from subopt import apo as A, device, measure as M
@@ -18,7 +18,9 @@ class HardwarePage(DockPage):
     def __init__(self, app):
         super().__init__(app); self.hw = app.cfg.hw; hw = self.hw; self.lock = True
         c = W.QWidget(); c.setObjectName("page"); sc = W.QScrollArea(); sc.setWidgetResizable(True); sc.setFrameShape(W.QFrame.Shape.NoFrame); sc.setWidget(c); sc.setStyleSheet(f"QScrollArea {{ background: {B.BG}; }}"); self.setCentralWidget(sc)
-        v = W.QVBoxLayout(c); v.setContentsMargins(12, 12, 12, 12); v.setSpacing(8)
+        v = W.QVBoxLayout(c); v.setContentsMargins(24, 16, 24, 16); v.setSpacing(8); v.addLayout(self.head(t("Настройки", "Settings")))
+        self.lang = B.Combo(); self.lang.addItems(["Русский", "English"]); self.lang.setCurrentIndex(B.LANG == "en"); self.lang.activated.connect(app.set_lang); self.lang.setAccessibleName(t("Язык", "Language")); dark = B.THEME == "dark"; self.theme = button(t("Светлая тема", "Light theme") if dark else t("Тёмная тема", "Dark theme"), app.set_theme); self.theme.setIcon(QtGui.QIcon(f"{B.IMG}/{'sun' if dark else 'moon'}.svg"))
+        f, a = frame(t("Программа", "Program")); v.addWidget(f); a.addLayout(row(label(t("Язык", "Language"), "muted"), self.lang, self.theme, button(t("Полный экран", "Full screen"), app.full, tip=t("Во весь экран и обратно. С клавиатуры — F11; на ноутбуках часто Fn + F11.", "Full screen and back. On the keyboard: F11; on laptops often Fn + F11.")), None, label(B.VERSION, "muted")))
         f, a = frame(); v.addWidget(f); self.en = check(t("Разрешить доступ к микрофону, звуковому выходу и miniDSP или Equalizer APO", "Allow access to the microphone, audio output and miniDSP or Equalizer APO"), hw["enabled"], lambda _=0: self.save()); a.addWidget(self.en)
         a.addWidget(label(t("Выключено — программа работает только с файлами. Интернет и права администратора не нужны никогда.", "When off, the program works with files only. It never needs the internet or administrator rights."), "muted", True))
         g = W.QGridLayout(); g.setSpacing(8); v.addLayout(g); v.addStretch(1)
@@ -46,7 +48,9 @@ class HardwarePage(DockPage):
         f, a = frame(t("Чем управляем сабами", "What controls the subs")); g.addWidget(f, 0, 1); self.eq = Segments([("mini", "miniDSP"), ("apo", "Equalizer APO"), ("own", t("Свой эквалайзер", "Own equalizer"))], "mini"); self.eq.changed.connect(self.pick_eq); a.addLayout(row(self.eq, None))
         self.mini = W.QWidget(); m = W.QVBoxLayout(self.mini); m.setContentsMargins(0, 0, 0, 0); m.setSpacing(8); a.addWidget(self.mini)
         self.dm = Segments([("cli", t("Сама по USB", "By itself over USB")), ("manual", t("Вручную, файлами", "Manually, with files"))], hw["dsp_mode"]); self.dm.changed.connect(lambda _k: self.save()); m.addLayout(row(self.dm, None))
-        self.cli = W.QWidget(); k = W.QVBoxLayout(self.cli); k.setContentsMargins(0, 0, 0, 0); m.addWidget(self.cli); self.exe = label("", "muted", True); k.addWidget(self.exe); k.addLayout(row(button(t("Указать minidsp-rs", "Locate minidsp-rs"), self.pick_exe, tip=t("Бесплатная открытая программа minidsp. Она одна работает с USB, Lime Align лишь запускает её.", "The free open-source minidsp program. It alone talks to USB; Lime Align only runs it.")), button(t("Найти устройство", "Find the device"), self.probe), None))
+        self.cli = W.QWidget(); k = W.QVBoxLayout(self.cli); k.setContentsMargins(0, 0, 0, 0); m.addWidget(self.cli); self.link = Segments([("rs", "minidsp-rs"), ("usb", t("Встроенная, 2x4 HD", "Built-in, 2x4 HD"))], hw["link"]); self.link.changed.connect(lambda _k: self.save()); self.link.setToolTip("<p>" + t("minidsp-rs: отдельная программа, знает много моделей. Встроенная связь: ничего ставить не надо, но только miniDSP 2x4 HD.", "minidsp-rs: a separate program that knows many models. Built-in link: nothing to install, but only the miniDSP 2x4 HD.") + "</p>"); k.addLayout(row(label(t("Связь", "Link"), "muted"), self.link, None))
+        self.exe = label("", "muted", True); k.addWidget(self.exe); self.xb = button(t("Указать minidsp-rs", "Locate minidsp-rs"), self.pick_exe, tip=t("Бесплатная открытая программа minidsp. С USB работает она, Lime Align лишь запускает её.", "The free open-source minidsp program. It talks to USB; Lime Align only runs it.")); k.addLayout(row(self.xb, button(t("Найти устройство", "Find the device"), self.probe), None))
+        self.linkn = label(t("Встроенная связь новая и на настоящем miniDSP ещё не проверена. Первую запись сделайте в свободный пресет с выключенными усилителями.", "The built-in link is new and has not been tested on a real miniDSP yet. Make the first write to a spare preset with the amplifiers off."), None, True); self.linkn.setStyleSheet(f"color: {B.WARN};"); k.addWidget(self.linkn)
         self.idx = W.QLineEdit(str(hw["dev_index"])); self.idx.setMaximumWidth(60); self.idx.setPlaceholderText("0"); self.idx.editingFinished.connect(self.save); self.pr = combo(["1", "2", "3", "4"], int(hw["preset"]) - 1, self.save)
         from subopt.minidsp_cli import FS_LIST
         self.fsl = [str(x) for x in FS_LIST]; self.fs = combo(self.fsl, self.fsl.index(str(hw["dsp_fs"])) if str(hw["dsp_fs"]) in self.fsl else 0, self.save, t("Под неё считаются биквады. miniDSP 2x4 HD — 96000, 2x4 и 10x10 HD — 48000. С неверной частотой фильтры сдвинутся вдвое.", "Biquads are computed for it. miniDSP 2x4 HD is 96000, 2x4 and 10x10 HD are 48000. With a wrong rate the filters shift by a factor of two."))
@@ -136,7 +140,7 @@ class HardwarePage(DockPage):
             x.setValue(int(hw[k]))
         for k, x in self.sv.items():
             x.setValue(float(hw["sweep"][k]))
-        self.pr.setCurrentIndex(int(hw["preset"]) - 1); self.idx.setText(str(hw["dev_index"])); self.sub.setChecked(hw["subsonic"]); self.rt.setChecked(hw["routing_on"]); self.exe.setText("minidsp-rs: " + (hw["exe"] or t("не указан", "not set")))
+        self.pr.setCurrentIndex(int(hw["preset"]) - 1); self.idx.setText(str(hw["dev_index"])); self.sub.setChecked(hw["subsonic"]); self.rt.setChecked(hw["routing_on"]); self.exe.setText("minidsp-rs: " + (hw["exe"] or t("не указан", "not set"))); usb = hw["link"] == "usb"; self.link.set(hw["link"]); self.exe.setVisible(not usb); self.xb.setVisible(not usb); self.linkn.setVisible(usb); self.fs.setEnabled(not (usb and hw["dsp_mode"] == "cli"))
         if str(hw["dsp_fs"]) in self.fsl:
             self.fs.setCurrentIndex(self.fsl.index(str(hw["dsp_fs"])))
         for x, k in ((self.ind, "in_dev"), (self.outd, "out_dev")):
@@ -159,8 +163,10 @@ class HardwarePage(DockPage):
     def save(self):
         if self.lock:
             return
-        hw = self.hw; hw.update(apo_src=CHANNELS[self.asrc.currentIndex()], enabled=self.en.isChecked(), backend=self.back.value, dsp_mode=self.dm.value, preset=self.pr.currentIndex() + 1, dsp_fs=self.fs.currentText(), subsonic=self.sub.isChecked(), exclusive=self.excl.isChecked() if self.excl.isEnabled() else hw["exclusive"], shared_in=("1", "2", "12")[self.shi.currentIndex()], routing_on=self.rt.isChecked(), in_dev=self.ind.currentText() if self.ind.currentIndex() > 0 else "", out_dev=self.outd.currentText() if self.outd.currentIndex() > 0 else "")
+        hw = self.hw; hw.update(apo_src=CHANNELS[self.asrc.currentIndex()], enabled=self.en.isChecked(), backend=self.back.value, dsp_mode=self.dm.value, link=self.link.value, preset=self.pr.currentIndex() + 1, dsp_fs=self.fs.currentText(), subsonic=self.sub.isChecked(), exclusive=self.excl.isChecked() if self.excl.isEnabled() else hw["exclusive"], shared_in=("1", "2", "12")[self.shi.currentIndex()], routing_on=self.rt.isChecked(), in_dev=self.ind.currentText() if self.ind.currentIndex() > 0 else "", out_dev=self.outd.currentText() if self.outd.currentIndex() > 0 else "")
         i = self.idx.text().strip(); hw["dev_index"] = i if i.isdigit() else ""
+        if hw["link"] == "usb" and hw["dsp_mode"] == "cli":
+            hw["dsp_fs"] = "96000"              # the only rate of a 2x4 HD
         for k, x in self.f.items():
             hw[k] = int(x.value())
         for k, x in self.sv.items():
@@ -219,7 +225,7 @@ class HardwarePage(DockPage):
                 n = 0
             if n:
                 w.append(t(f"В config.txt есть другие действующие строки: {n}. Они работают вместе с фильтрами сабов, на время замеров их лучше отключить.", f"config.txt has other active lines: {n}. They work together with the sub filters; better turn them off while measuring."))
-        w.append(t("Назначьте сабам каналы на странице «Замеры». Не выбирайте каналы, на которых играют колонки.", "Assign channels to the subs on Measurements. Do not choose channels used by speakers.")); self.awarn.setText("\n".join(w))
+        w.append(t("Назначьте сабам каналы на шаге «Подготовка». Не выбирайте каналы, на которых играют колонки.", "Assign channels to the subs on the Preparation step. Do not choose channels used by speakers.")); self.awarn.setText("\n".join(w))
         z = self.app.cfg.zero.get(self.app.cfg.key()); self.azero.setText(t("Выровненный gain: ", "Matched gain: ") + (", ".join(f"{CHANNELS[int(k)]} {v:+.1f}" for k, v in sorted(z.items())) + t(" дБ", " dB") if z else t("ещё не задан", "not set yet"))); self.azb.setEnabled(bool(z) and H.auto_dsp(self.app))
 
     def pick_apo(self):
@@ -247,8 +253,8 @@ class HardwarePage(DockPage):
 
     def probe(self):
         if self.app.need_hw():
-            from subopt.minidsp_cli import MiniDSPCli
-            self.app.job.start(lambda: MiniDSPCli(self.hw["exe"]).probe(), lambda r: self.say("minidsp-rs: " + (str(r).strip() or t("пустой ответ", "empty answer"))), mic=False)
+            who = "minidsp-rs: " if self.hw["link"] == "rs" else "USB: "; dsp = H.mini_link({**self.hw, "dev_index": ""})
+            self.app.job.start(dsp.probe, lambda r: self.say(who + (str(r).strip() or t("пустой ответ", "empty answer"))), mic=False)
 
     def reset_all(self):
         """Everything on this page back to the defaults. Projects, levels, SPL calibration and the record of what is in the presets stay."""

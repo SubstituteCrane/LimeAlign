@@ -21,7 +21,7 @@ def run(project) -> list[dict]:
     items = []
     act = [m for m in project.measurements if not m.excluded]
     if not act:
-        return [dict(level="warn", title="Нет замеров", text="Добавьте файлы на вкладке «Замеры».")]
+        return [dict(level="warn", title="Нет замеров", text="Сделайте замеры на шаге «Замеры» или добавьте файлы.")]
 
     _, used = project.opt_inputs()
     org = {}
@@ -70,7 +70,7 @@ def run(project) -> list[dict]:
                 if big:
                     items.append(dict(level="warn", title=f"{s['name']} vs {subs[0]['name']}: большая разница уровней",
                                       text="На главном месте " + "; ".join(big) +
-                                           ". Оптимизатор будет компенсировать это срезами; лучше выровнять уровни сабов до замеров (окно «Общий уровень сабов» на первой вкладке)."))
+                                           ". Оптимизатор будет компенсировать это срезами; лучше выровнять уровни сабов до замеров (шаг «Уровни»)."))
 
     # check of the sum: the common measurement against the computed sum of the separate ones
     for p in project.positions:

@@ -1,0 +1,2 @@
+# Lets the person at this computer use a miniDSP 2x4 HD without administrator rights
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2752", ATTRS{idProduct}=="0011", MODE="0660", TAG+="uaccess"

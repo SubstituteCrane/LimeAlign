@@ -1,26 +1,39 @@
-## What's new since beta 17
+## What's new since beta 18
 
-**Faster on large projects.**
+**A new interface.** Five steps on the left lead from the first measurement to the check of the result: Preparation, Levels, Measurements, Run, Verification. Each step shows what is already done, and one main button at the bottom says what to do next. All charts, the analysis and the filter search are still there.
 
-- **Saving no longer freezes the window.** The version history kept a full copy of all measurements in every version; now each measurement is stored once. In a test project with 24 measurements and 15 versions, saving went from 3.4 s to 0.1 s and the file from 6.7 MB to 0.4 MB. Autosave is faster in the same way.
-- **The cursor moves smoothly** on charts with many curves.
-- **Analysis → Impulse** redraws more than twice as fast.
+| Before | Now |
+|---|---|
+| Measurements: subs, positions, outputs | Step 1, Preparation, with a plan of the room |
+| Matching the sub levels | Step 2, Levels |
+| Microphone, and the list of files | Step 3, Measurements |
+| Optimization | Step 4, Run. The underlined words above the chart are the settings; the wrench button opens all of them |
+| Feedback EQ | Step 5, Verification |
+| Hardware | Settings |
+| SPL meter and generator | The line at the top, on every page |
+| Panels, full screen, theme, language | The View menu, the last button at the top right |
 
-**Fixed**
+After measuring the levels the program no longer asks in a separate window: choose the way on the Levels page and press Match.
 
-- The program froze when a frequency chart was zoomed far out. The frequency axis now stops at 1 Hz and 40 kHz.
-- After going back to a version from the history, editing the project also changed that saved version.
+**Built-in link to the miniDSP 2x4 HD.** Settings → Link → Built-in. Nothing to install. **It is new and has not been tested on a real device yet.** Save your configuration in the miniDSP app first, and make the first write to a spare preset with the amplifiers off. minidsp-rs stays the default.
 
-**Projects.** Files from earlier versions open as before, with their history. Beta 17 can open a project saved by beta 18, but it cannot restore versions from its history. If you then change or delete measurements and save it in beta 17, versions that used the old measurements are lost.
+**"Do not smear in time" gives a flatter result.** When an all-pass filter turns out to be useless, its place now goes to the PEQ, and a second pass finds the best use for it. In 12 synthetic rooms the average deviation went from 1.88 to 1.62 dB. A run with this option takes about twice as long. Runs without it give the same result as in beta 18.
+
+**Smaller changes**
+
+- The grid of the charts is easier to see in both themes.
+- The program uses less of the processor while it is idle.
+
+**Projects.** Files and settings from beta 18 open as before, and beta 18 opens projects saved by this version.
 
 ## Which file to download
 
 | File | For |
 |---|---|
-| `LimeAlign-1.0-beta18-Windows-Setup.exe` | Windows, installer, no administrator rights needed |
-| `LimeAlign-1.0-beta18-Windows-Portable.zip` | Windows, unzip and run `LimeAlign.exe` |
-| `limealign_1.0-beta18_amd64.deb` | Ubuntu 22.04 or newer |
-| `LimeAlign-1.0-beta18-Linux-x64.tar.gz` | Other 64-bit Linux, unpack and run `LimeAlign` |
+| `LimeAlign-1.0-beta19-Windows-Setup.exe` | Windows, installer, no administrator rights needed |
+| `LimeAlign-1.0-beta19-Windows-Portable.zip` | Windows, unzip and run `LimeAlign.exe` |
+| `limealign_1.0-beta19_amd64.deb` | Ubuntu 22.04 or newer |
+| `LimeAlign-1.0-beta19-Linux-x64.tar.gz` | Other 64-bit Linux, unpack and run `LimeAlign` |
 | `Qt-sources-….tar` | Source code of Qt and PySide6, required by their license. You do not need it to run the program |
 
 Beta: tested on Linux with a simulator. Save your DSP configuration first and start at low volume.
