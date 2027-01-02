@@ -239,6 +239,6 @@ Tried it in a real room? Please open an [issue](https://github.com/SubstituteCra
 
 ## License
 
-[GNU GPL 3.0](LICENSE). Author: SubstituteCrane. The code was written with AI help (Claude). Components of the ready-made builds are listed in [release/THIRD_PARTY.md](release/THIRD_PARTY.md).
+[GNU GPL 3.0](LICENSE). Author: SubstituteCrane. The code was written with AI help. Components of the ready-made builds are listed in [release/THIRD_PARTY.md](release/THIRD_PARTY.md).
 
 miniDSP, REW, UMIK, Equalizer APO, Dirac Live, Audyssey, YPAO and other names are trademarks of their owners. This project is not affiliated with them.
