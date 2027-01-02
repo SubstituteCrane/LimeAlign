@@ -11,11 +11,16 @@ from PySide6.QtCore import Qt
 from subopt import dsp, feedback as FB, optimizer as O
 from subopt.i18n import tr
 from . import base as B, hw as H
-from .chart import Chart
+from .chart import FINE, Chart
 from .live import MicStrip
 from .base import t, label, button, row, check, num, combo, frame, toggle, line, many, clear_layout, Elided, Segments, DockPage, table, fill, LogBox
 from .icons import icon, pix
 from .parts import Figure, Groups, Sentence, figure
+
+
+def dense(x):
+    """Curves of a round for the chart: closer points along a smooth curve. The figures come from the points of the round."""
+    f, m, q = x; g = dsp.log_grid(f[0], f[-1], FINE); return g, dsp.interp_fine(f, m, g), dsp.interp_fine(f, q, g)
 
 
 class Round(W.QFrame):
@@ -194,14 +199,14 @@ class FeedbackPage(DockPage):
         if self.pick_ in self.hist and not self.on:
             it, live = self.pick_, self.hist[self.pick_]
         if self.final and self.pick_ is None and not subs:
-            f, m, q = self.final; ys.append(self.pair(f, m, q, t("Все вместе", "All together"), B.MAIN, 2.2)); self.target(f, ys[0])
+            f, m, q = dense(self.final); ys.append(self.pair(f, m, q, t("Все вместе", "All together"), B.MAIN, 2.2)); self.target(f, ys[0])
         elif live:
             self.title.setText(t(f"Круг {it} · {self.app.pos_title(pid)}: замер (сплошная) и прогноз (пунктир)", f"Round {it} · {self.app.pos_title(pid)}: measured (solid) and predicted (dashed)"))
             for i, s in enumerate(self.p.subs):
                 if subs and (pid, s["id"]) in live:
-                    ys.append(self.pair(*live[(pid, s["id"])], s["name"], B.sub_color(self.p, i), key=f"sub:{s['id']}"))
+                    ys.append(self.pair(*dense(live[(pid, s["id"])]), s["name"], B.sub_color(self.p, i), key=f"sub:{s['id']}"))
             if (pid, None) in live:
-                x = live[(pid, None)]; ys.append(self.pair(*x, t("Все вместе", "All together"), B.MAIN, 2.2)); self.target(x[0], ys[-1])
+                x = dense(live[(pid, None)]); ys.append(self.pair(*x, t("Все вместе", "All together"), B.MAIN, 2.2)); self.target(x[0], ys[-1])
         if ys:
             a = np.concatenate(ys); self.ch.view(max(10, self.p.settings.f_lo * 0.9), self.p.settings.f_hi * 1.1, max(a.min() - 3, a.max() - 45), a.max() + 5)
 
@@ -264,4 +269,4 @@ class FeedbackPage(DockPage):
         st = self.p.settings; f = dsp.log_grid(max(st.f_lo, 15), min(st.f_hi, m.freq[-1]), 48); pr = O.predict(parts, s["params"] if use else None, self.p.cons_list(), f, with_hp=use); me = dsp.interp_complex(m.freq, m.H, f)
         a, b = dsp.smooth_db(f, pr), dsp.smooth_db(f, me); d = b - a; off = float(np.median(d)); rms = float(np.sqrt(np.mean((d - off) ** 2))); ok = self.ok_ = rms < 1.5
         self.result(t(f"Расхождение формы {rms:.1f} дБ, сдвиг уровня {off:+.1f} дБ. ", f"Shape differs by {rms:.1f} dB, level by {off:+.1f} dB. ") + (t("Совпадает с прогнозом.", "Matches the prediction.") if ok else t("Не совпадает: проверьте, что загружено, и что условия замера те же.", "No match: check what is loaded and that the conditions are the same.")), B.GOOD if ok else B.BAD); self.buttons()
-        a, b = self.ch.level(f, pr), self.ch.level(f, me); self.ch.curve(f, a + off, t("Прогноз", "Predicted"), B.ACC, 1.8, True, key="pred"); self.ch.curve(f, b, t("Замер", "Measured"), B.MAIN, 2.6, z=4, key="sum"); y = np.concatenate([a + off, b]); self.ch.view(f[0], f[-1], y.min() - 4, y.max() + 4)
+        f = dsp.log_grid(f[0], f[-1], FINE); a, b = self.ch.level(f, O.predict(parts, s["params"] if use else None, self.p.cons_list(), f, with_hp=use, interp=dsp.interp_fine)), self.ch.level(f, dsp.interp_fine(m.freq, m.H, f)); self.ch.curve(f, a + off, t("Прогноз", "Predicted"), B.ACC, 1.8, True, key="pred"); self.ch.curve(f, b, t("Замер", "Measured"), B.MAIN, 2.6, z=4, key="sum"); y = np.concatenate([a + off, b]); self.ch.view(f[0], f[-1], y.min() - 4, y.max() + 4)

@@ -8,9 +8,8 @@ from PySide6 import QtCore, QtGui, QtWidgets as W
 from PySide6.QtCore import Qt
 
 from subopt import dsp, gainmatch as G, measure as M
-from subopt.i18n import tr
-from . import base as B, hw as H
-from .chart import Chart, param
+from . import base as B, hw as H, trouble
+from .chart import FINE, Chart, param
 from .base import t, label, button, row, check, num, combo, Segments, DockPage, table, wrap_phase, clear_layout, frame, line
 from .parts import Option
 
@@ -325,7 +324,7 @@ class LevelPanel(W.QWidget):
 
     def by_hand(self, g):
         g = dict(g); rows = "\n".join(f"{s['name']}: {g[s['id']]:+.1f} " + t("дБ", "dB") for s in self.p.subs)
-        b = W.QMessageBox(self.app); b.setWindowTitle(B.APP); b.setText(rows + t("\n\nГде вы это выставите?", "\n\nWhere will you set this?"))
+        b = B.front(W.QMessageBox(self.app)); b.setWindowTitle(B.APP); b.setText(rows + t("\n\nГде вы это выставите?", "\n\nWhere will you set this?"))
         a1 = b.addButton(t("В gain эквалайзера", "In the equalizer gain"), W.QMessageBox.ButtonRole.YesRole); a2 = b.addButton(t("Ручками сабов", "With the subs' knobs"), W.QMessageBox.ButtonRole.NoRole)
         b.addButton(t("Отмена", "Cancel"), W.QMessageBox.ButtonRole.RejectRole); b.exec()
         if b.clickedButton() in (a1, a2):
@@ -465,7 +464,7 @@ class MeasPage(DockPage):
         if fs:
             a, err = self.p.add_files(fs)
             if err:
-                W.QMessageBox.warning(self, B.APP, "\n".join(tr(x) for x in err))
+                trouble.files(self.app, err, len(a))
             self.app.changed(t(f"Импорт файлов: {len(a)}", f"Import: {len(a)} files")); self.check_import(a)
 
     def check_import(self, ms):
@@ -477,7 +476,7 @@ class MeasPage(DockPage):
             if q:
                 bad.append(f"• {x}:\n{n(q)}")
         if bad:
-            b = W.QMessageBox(self.app); b.setWindowTitle(B.APP); b.setText(t("Файлы добавлены, но их лучше экспортировать заново.", "The files were added, but it is better to export them again.") + "\n\n" + "\n\n".join(bad)); h = b.addButton(t("Как экспортировать из REW", "How to export from REW"), W.QMessageBox.ButtonRole.HelpRole); b.addButton(W.QMessageBox.StandardButton.Ok); b.exec()
+            b = B.front(W.QMessageBox(self.app)); b.setWindowTitle(B.APP); b.setText(t("Файлы добавлены, но их лучше экспортировать заново.", "The files were added, but it is better to export them again.") + "\n\n" + "\n\n".join(bad)); h = b.addButton(t("Как экспортировать из REW", "How to export from REW"), W.QMessageBox.ButtonRole.HelpRole); b.addButton(W.QMessageBox.StandardButton.Ok); b.exec()
             if b.clickedButton() is h:
                 self.app.pages["help"].kind.set("files"); self.app.show_page("help", True)
 
@@ -574,7 +573,7 @@ class MeasPage(DockPage):
         for r, m in enumerate(self.p.measurements):
             if not self.shown(m):
                 continue
-            f = dsp.log_grid(max(10, m.freq[0]), min(300, m.freq[-1]), 48); Hh = dsp.interp_complex(m.freq, m.H, f); y = self.ch.level(f, Hh); f1 = max(f1, f[-1])
+            f = dsp.log_grid(max(10, m.freq[0]), min(300, m.freq[-1]), FINE); Hh = dsp.interp_fine(m.freq, m.H, f); y = self.ch.level(f, Hh); f1 = max(f1, f[-1])
             if m.source != "noise":
                 ys.append(y)
             kw = dict(key=m.id, color=B.CURVES[r % len(B.CURVES)], dash=m.excluded, alpha=0.35 if sel and m.id not in sel else 1.0, z=5 if m.id in sel else 1)

@@ -35,7 +35,7 @@ FORBIDDEN_MODULES = {
 FORBIDDEN_CALLS = {"eval", "exec", "compile", "__import__", "breakpoint"}
 ALWAYS_BAD_ATTRS = {"system", "popen", "spawnl", "spawnv", "spawnve", "execv", "execve", "execl", "startfile", "fork", "kill"}
 FILE_ATTRS = {"remove", "unlink", "rmdir", "removedirs", "rmtree", "chmod", "chown", "rename", "replace"}
-ALLOWED_IMPORTS = {"numpy", "PySide6", "pyqtgraph", "limeqt", "platform", "traceback", "os", "sys", "re", "csv", "html", "itertools", "zlib", "json", "gzip", "copy", "functools", "hashlib",
+ALLOWED_IMPORTS = {"numpy", "errno", "PySide6", "pyqtgraph", "limeqt", "platform", "traceback", "os", "sys", "re", "csv", "html", "itertools", "zlib", "json", "gzip", "copy", "functools", "hashlib",
                    "time", "math", "wave", "struct", "queue", "threading", "dataclasses", "__future__",
                    "ast", "subopt", "glob", "tempfile", "random", "unittest", "collections", "warnings", "types", "concurrent"}
 

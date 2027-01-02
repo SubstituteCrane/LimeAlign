@@ -47,7 +47,7 @@ NAME = dict(place=r"(?:place|spot|loc|место|мест)[\s_-]*(\d+)", pos=r"(
 
 
 def read_files(project, paths):
-    """PLACE2-POS1.txt, for different subs PLACE2-POS1-SUB1.txt. Returns (how many were added, problems)."""
+    """PLACE2-POS1.txt, for different subs PLACE2-POS1-SUB1.txt. Returns (how many were added, problems: a name if it does not fit, (path, error) if the file cannot be read)."""
     q = project.places; ok, bad = 0, []
     for fn in paths:
         name = re.split(r"[\\/]", fn)[-1]; g = {k: re.search(v, name, re.I) for k, v in NAME.items()}; n = {k: int(v.group(1)) if v else None for k, v in g.items()}
@@ -56,7 +56,7 @@ def read_files(project, paths):
         try:
             project._n += 1; m = load_measurement(fn, f"m{project._n}")
         except Exception as e:              # noqa: BLE001 — the reason goes to the user
-            bad.append(f"{name}: {e}"); continue
+            bad.append((fn, e)); continue
         if not m.meta.get("has_phase", True):
             bad.append(name); continue
         while len(q["items"]) < min(n["place"], 12):

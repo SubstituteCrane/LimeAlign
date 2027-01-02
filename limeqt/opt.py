@@ -16,9 +16,9 @@ from PySide6.QtCore import Qt
 from subopt import device, dsp, optimizer as O
 from subopt.pool import cores
 from subopt.i18n import tr
-from . import base as B, hw as H
+from . import base as B, hw as H, trouble
 from . import chart as C
-from .chart import Chart, param
+from .chart import FINE, Chart, param
 from .manual import ManualEdit
 from .base import t, label, button, row, check, num, combo, frame, toggle, many, Elided, Segments, DockPage, table, fill
 from .icons import icon
@@ -39,7 +39,7 @@ def modes():
 
 
 class OptPage(DockPage):
-    done = QtCore.Signal(object); prog = QtCore.Signal(int, int, float); snap = QtCore.Signal(object); fail = QtCore.Signal(str); stg = QtCore.Signal(str)
+    done = QtCore.Signal(object); prog = QtCore.Signal(int, int, float); snap = QtCore.Signal(object); fail = QtCore.Signal(object); stg = QtCore.Signal(str)
 
     def __init__(self, app):
         super().__init__(app); self.th = None; self.leaving = False; self.stop_ev = threading.Event(); self.preview = None; self.base = None; self.hold = None; self.hnd = []; self.undo = []; self.dragging = False; self.lock = True        # until it is filled for the first time the form is empty and does not write to the project
@@ -223,7 +223,7 @@ class OptPage(DockPage):
             try:
                 s.target_name, s.target_pts = target.load(fn); s.target = "file"; self.app.touch()
             except (OSError, ValueError) as e:
-                W.QMessageBox.warning(self, B.APP, tr(str(e)))
+                trouble.show(self.app, e, "target", fn)
         self.fill_form(); self.draw()
 
     # ---- own curve by points
@@ -288,7 +288,7 @@ class OptPage(DockPage):
             try:
                 target.save(fn if os.path.splitext(fn)[1] else fn + ".txt", self.p.settings.target_own); self.app.say(t("Кривая сохранена.", "Curve saved."))
             except OSError as e:
-                W.QMessageBox.warning(self, B.APP, str(e))
+                trouble.show(self.app, e, "save", fn)
 
     def drag_pt(self, i, it):
         """A point is being dragged: the line and the band change on the fly, the chart itself is not redrawn."""
@@ -383,7 +383,7 @@ class OptPage(DockPage):
             if one and prm is not None:
                 line(before, h0, B.MUTED, 1.1, True, 0.8, key="before")
             return line(t("Фаза", "Phase") + tag, h1, B.MAIN if one else B.seat_color(i), key="after" if one else f"pos:{pid}")
-        raw = [dsp.interp_complex(m.freq, m.H, f) for m in parts]; now = [h * O.sub_filter(prm[j], cons[j], f) for j, h in enumerate(raw)] if prm is not None else raw
+        raw = [dsp.interp_fine(m.freq, m.H, f) for m in parts]; now = [h * O.sub_filter(prm[j], cons[j], f) for j, h in enumerate(raw)] if prm is not None else raw
         if k == "sub":
             if i:                                  # seats and subs at once would be a mess: the main seat only
                 return
@@ -478,7 +478,7 @@ class OptPage(DockPage):
                 found.append((high, i, sign))
         for high, i, sign in sorted(found, reverse=True)[:4]:
             cut = len(sep) > 1 and lost[i] > 3; txt = f"{f[i]:.0f} " + t("Гц", "Hz") + " · " + (t(f"сабы гасят друг друга, −{lost[i]:.0f} дБ", f"the subs cancel, −{lost[i]:.0f} dB") if cut and sign < 0 else t("усиливает комната", "the room boosts") if sign > 0 else t("гасит комната", "the room cancels"))
-            x = pg.TextItem(("▴ " if sign > 0 else "▾ ") + txt, color=B.BAD if cut and sign < 0 else B.MUTED, anchor=(0.5, 1.15 if sign > 0 else -0.15)); x.setFont(QtGui.QFont(self.font().family(), 8)); x.setPos(math.log10(f[i]), y[i]); x.setZValue(7); self.ch.addItem(x, ignoreBounds=True)
+            x = pg.TextItem(("▴ " if sign > 0 else "▾ ") + txt, color=B.BAD if cut and sign < 0 else B.MUTED, anchor=(0.5, 1.15 if sign > 0 else -0.15)); g = QtGui.QFont(self.font().family()); g.setPointSizeF(B.pts(8)); x.setFont(g); x.setPos(math.log10(f[i]), y[i]); x.setZValue(7); self.ch.addItem(x, ignoreBounds=True)
 
     def lim_sub(self):
         i = self.lsub.currentIndex(); return self.p.subs[i] if 0 <= i < len(self.p.subs) else None
@@ -559,14 +559,14 @@ class OptPage(DockPage):
                 raise ValueError(t("нет точки, где замерены все сабы. Проверьте разметку: «Замеры» → «Файлы и кривые».", "no position has all subs measured. Check the labels: Measurements → Files and curves."))
             prob = O.Problem(mp, pids, [x["id"] for x in self.p.subs], self.p.mlp_id(), self.p.cons_list(), s, self.p.pos_weights())
         except Exception as e:                       # noqa: BLE001
-            W.QMessageBox.warning(self, B.APP, t("Нельзя запустить: ", "Cannot run: ") + tr(str(e))); return
+            trouble.show(self.app, e, "run"); return
         self.hold = None; self.stop_ev.clear(); self.t0 = self.t1 = time.time(); self.base = prob.baseline(); self.cur = dict(name=self.new_name(), mode=s.mode, mode_title=self.mode.currentText(), settings=asdict(s), constraints={k: asdict(v) for k, v in self.p.constraints.items()})
 
         def work():
             try:
                 self.done.emit(O.run(prob, progress=lambda g, n, v: self.prog.emit(g, n, v), stop=self.stop_ev.is_set, snapshot=lambda *a: self.snap.emit(a), every=5, stage=self.stg.emit))
             except Exception as e:                   # noqa: BLE001
-                self.fail.emit(str(e))
+                self.fail.emit(e)
         self.th = threading.Thread(target=work, daemon=True); self.th.start(); self.running()
 
     def running(self):
@@ -589,7 +589,7 @@ class OptPage(DockPage):
             try:
                 self.done.emit(fn(progress=lambda g, n, v: self.prog.emit(g, n, v), stop=self.stop_ev.is_set, snapshot=lambda *a: self.snap.emit(a), every=5, stage=self.stg.emit))
             except Exception as e:                   # noqa: BLE001
-                self.fail.emit(str(e))
+                self.fail.emit(e)
         self.th = threading.Thread(target=work, daemon=True); self.th.start(); self.running()
 
     def progress(self, g, n, _v):
@@ -615,7 +615,7 @@ class OptPage(DockPage):
     def failed(self, e):
         if self.leaving:
             return
-        self.idle(); self.ed.show_all() if not self.ed.isHidden() else None; W.QMessageBox.warning(self, B.APP, tr(e))
+        self.idle(); self.ed.show_all() if not self.ed.isHidden() else None; trouble.show(self.app, e, "run")
 
     def finished(self, r):
         if self.leaving:                        # the program is being closed: questions are pointless now
@@ -829,7 +829,7 @@ class OptPage(DockPage):
         if s.get("old_level"):
             txt += t("\n\nСценарий посчитан до выравнивания уровней, лучше пересчитать.", "\n\nThis scenario was computed before level matching; better run it again.")
         if not z:
-            b = W.QMessageBox(self); b.setWindowTitle(B.APP); b.setText(txt + t("\n\nУровни сабов ещё не выравнивались через программу. Она не знает, какой gain стоит сейчас, и заменит его.", "\n\nThe sub levels have not been matched by the program. It does not know the current gain and will replace it."))
+            b = B.front(W.QMessageBox(self)); b.setWindowTitle(B.APP); b.setText(txt + t("\n\nУровни сабов ещё не выравнивались через программу. Она не знает, какой gain стоит сейчас, и заменит его.", "\n\nThe sub levels have not been matched by the program. It does not know the current gain and will replace it."))
             r = W.QMessageBox.ButtonRole; b1 = b.addButton(t("Сначала выровнять", "Match levels first"), r.AcceptRole); b2 = b.addButton(t("Всё равно загрузить", "Upload anyway"), r.DestructiveRole); b.addButton(t("Отмена", "Cancel"), r.RejectRole); b.setDefaultButton(b1); b.exec()
             if b.clickedButton() is b1:
                 return app.show_page("levels")
@@ -914,29 +914,29 @@ class OptPage(DockPage):
         ch = self.ch; ch.reset(); self.ph.reset(); self.pbx.setVisible(self.vph.isChecked()); self.phase_frame(); [g.allow(not self.busy()) for g in self.grips]; self.region.setMovable(not self.busy()); p = self.p; pids, mp = p.opt_inputs(); mlp = p.mlp_id(); cons = p.cons_list(); s = self.scn(); prm = self.preview[0] if self.preview else (s["params"] if s else None)
         if mlp not in pids:
             self.title.setText(t("Нет замеров всех сабов на главном месте", "The main seat needs all subs measured")); [x.setText("—") for x in self.kpi.values()]; return
-        self.title.setText(t("Идёт расчёт", "Running") if self.preview else (s["name"] if s else t("Пока без фильтров", "No filters yet"))); show = [mlp] + [x for x in pids if x != mlp] if self.where.value == "all" else [mlp]; ys = []; see = []; frac = ch.smooth = int(p.settings.smoothing); seats = []; own = ch.st.get("smooth", frac) != frac
-        for i, pid in enumerate(show):              # ys: with the smoothing of the run, for the figures; see: as the chart shows it
+        self.title.setText(t("Идёт расчёт", "Running") if self.preview else (s["name"] if s else t("Пока без фильтров", "No filters yet"))); show = [mlp] + [x for x in pids if x != mlp] if self.where.value == "all" else [mlp]; ys = []; see = []; frac = ch.smooth = int(p.settings.smoothing); seats = []
+        for i, pid in enumerate(show):              # f, ys: the points and the smoothing of the run, for the figures; g, see: what the chart shows, with more points
             parts = [mp[(pid, x["id"])] for x in p.subs]; f = dsp.log_grid(max(10, max(m.freq[0] for m in parts)), min(250, min(m.freq[-1] for m in parts)), 48); name = p.pos(pid)["name"]; one = len(show) == 1; col = B.seat_color(i); key = f"pos:{pid}"; lev = lambda h: dsp.smooth_db(f, h, frac)
-            h0 = O.predict(parts, None, cons, f, with_hp=False); y0 = lev(h0); ys.append(y0)
+            h0 = O.predict(parts, None, cons, f, with_hp=False); y0 = lev(h0); ys.append(y0); g = dsp.log_grid(f[0], f[-1], FINE); fine = [dsp.interp_fine(m.freq, m.H, g) for m in parts]; h0 = sum(fine)
             if one or prm is None:
-                v = ch.level(f, h0) if own else y0; see.append(v); ch.curve(f, v, t("До", "Before") + ("" if one else f" · {name}"), B.MUTED if one else col, 1.8, dash=one, key="before" if one else key)
+                v = ch.level(g, h0); see.append(v); ch.curve(g, v, t("До", "Before") + ("" if one else f" · {name}"), B.MUTED if one else col, 1.8, dash=one, key="before" if one else key)
             h1 = h0
             if prm is not None:
-                h1 = O.predict(parts, prm, cons, f); y = lev(h1); ys.append(y); v = ch.level(f, h1) if own else y; see.append(v); ch.curve(f, v, t("После", "After") + ("" if one else f" · {name}"), B.MAIN if one else col, 3.0 if i == 0 else 2.2, z=5 if i == 0 else 3, key="after" if one else key)
-            seats.append((f, see[-1]))
+                h1 = O.predict(parts, prm, cons, f); ys.append(lev(h1)); fine = [h * O.sub_filter(prm[j], cons[j], g) for j, h in enumerate(fine)]; h1 = sum(fine); v = ch.level(g, h1); see.append(v); ch.curve(g, v, t("После", "After") + ("" if one else f" · {name}"), B.MAIN if one else col, 3.0 if i == 0 else 2.2, z=5 if i == 0 else 3, key="after" if one else key)
+            seats.append((g, see[-1]))
             if self.vph.isChecked():
-                self.draw_phase(i, len(show), f, pid, name, parts, h0, h1, prm, cons)
+                self.draw_phase(i, len(show), g, pid, name, parts, h0, h1, prm, cons)
             if i == 0:
-                f0_ = f; raw = [dsp.interp_complex(m.freq, m.H, f) for m in parts]; sep = [h * (O.sub_filter(prm[j], cons[j], f) if prm is not None else 1) for j, h in enumerate(raw)]; self.at_mlp = (f, sep)
+                f0_, g0_ = f, g; raw = [dsp.interp_complex(m.freq, m.H, f) for m in parts]; sep = [h * (O.sub_filter(prm[j], cons[j], f) if prm is not None else 1) for j, h in enumerate(raw)]; self.at_mlp = (f, sep)
                 if self.vsubs.isChecked():
-                    for j, h in enumerate(sep):     # beside the seats the subs get another line and say where they were measured
-                        ch.curve(f, ch.level(f, h), p.subs[j]["name"] + ("" if one else f" · {name}"), B.sub_color(p, j), 1.4 if one else 1.3, False if one else "dot", 0.8, key=f"sub:{p.subs[j]['id']}")
+                    for j, h in enumerate(fine):    # beside the seats the subs get another line and say where they were measured
+                        ch.curve(g, ch.level(g, h), p.subs[j]["name"] + ("" if one else f" · {name}"), B.sub_color(p, j), 1.4 if one else 1.3, False if one else "dot", 0.8, key=f"sub:{p.subs[j]['id']}")
                 k = (f >= self.lo.value()) & (f <= self.hi.value()); k = k if k.any() else slice(None)
                 loss = lambda q: float(np.max((dsp.smooth_db(f, sum(np.abs(h) for h in q), 12) - dsp.smooth_db(f, sum(q), 12))[k])); l0, l1 = loss(raw), loss(sep)
         if len(seats) > 1 and ch.st.get("spread"):
-            g = f0_[(f0_ >= max(x[0] for x, _y in seats)) & (f0_ <= min(x[-1] for x, _y in seats))]; A = np.array([np.interp(g, x, v) for x, v in seats]); ch.band(g, A.min(0), A.max(0), B.ACC, 0.16); ch.curve(g, 10 * np.log10(np.mean(10 ** (A / 10), 0)), t("Среднее по местам", "Mean of the seats"), B.ACC, 2.0, True, z=6, key="mean")
+            g = g0_[(g0_ >= max(x[0] for x, _y in seats)) & (g0_ <= min(x[-1] for x, _y in seats))]; A = np.array([np.interp(g, x, v) for x, v in seats]); ch.band(g, A.min(0), A.max(0), B.ACC, 0.16); ch.curve(g, 10 * np.log10(np.mean(10 ** (A / 10), 0)), t("Среднее по местам", "Mean of the seats"), B.ACC, 2.0, True, z=6, key="mean")
         if len(show) == 1 and ch.st.get("why", True):
-            self.causes(f0_, see[-1], sep)
+            self.causes(f0_, np.interp(f0_, g0_, see[-1]), sep)
         a = np.concatenate(see); st = p.settings
         self.draw_target(f0_, ys[min(1, len(ys) - 1)] if prm is not None else ys[0]); p0, _o = O.in_band(f0_, ys[0], st); p1, self.out = O.in_band(f0_, ys[min(1, len(ys) - 1)], st) if prm is not None else (p0, _o)
         self.kpi["band"].setText(figure(f"{100 * p1:.0f}", "%", f"{100 * p0:.0f}", None if p1 >= p0 - 0.005 else B.BAD) if prm is not None else figure(f"{100 * p0:.0f}", "%")); self.kpi["band"].setToolTip((t("Вне допуска: ", "Outside the tolerance: ") + self.off_band()) if self.out else t("Вся кривая в допуске.", "The whole curve is within the tolerance."))

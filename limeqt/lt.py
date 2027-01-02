@@ -8,7 +8,7 @@ from PySide6 import QtWidgets as W
 
 from subopt import device, dsp, optimizer as O, profile as PF
 from . import base as B, hw as H
-from .chart import Chart
+from .chart import FINE, Chart
 from .base import t, label, button, row, check, num, combo, Segments
 
 QP = (0.71, 0.58, 0.5)
@@ -62,8 +62,8 @@ class LtDialog(W.QDialog):
         if self.lock:
             return
         self.ch.reset(); f = dsp.log_grid(8, 200, 48); lt = self.lt(); c = self.cons(); s = 2j * np.pi * f; hp = lambda a, q: s ** 2 / (s ** 2 + 2 * np.pi * a / q * s + (2 * np.pi * a) ** 2); base = hp(lt[0], lt[1])
-        if self.cone is not None:
-            g = f[(f >= self.cone.freq[0]) & (f <= self.cone.freq[-1])]; y = dsp.smooth_db(g, dsp.interp_complex(self.cone.freq, self.cone.H, g), 12); k = (g > 60) & (g < 140)
+        if self.cone is not None and self.cone.freq[0] < 140 and self.cone.freq[-1] > 60:
+            g = dsp.log_grid(max(f[0], self.cone.freq[0]), min(f[-1], self.cone.freq[-1]), FINE); y = dsp.smooth_view(g, dsp.interp_fine(self.cone.freq, self.cone.H, g), 12); k = (g > 60) & (g < 140)
             if k.any():
                 self.ch.curve(g, y - float(np.mean((y - 20 * np.log10(np.abs(np.interp(g, f, np.abs(base)))))[k])), t("Замер у диффузора", "Cone measurement"), B.CURVES[0], 1.4, alpha=0.8)
         a, b = 20 * np.log10(np.abs(base)), 20 * np.log10(np.abs(base * O.fixed_resp(c, f)) + 1e-9); self.ch.curve(f, a, t("Сейчас", "Now"), B.MUTED, 1.8, True); self.ch.curve(f, b, t("Станет", "Becomes"), B.MAIN, 3.0, z=4); self.ch.curve(f, 20 * np.log10(np.abs(O.fixed_resp(c, f)) + 1e-9), t("Фильтр", "Filter"), B.ACC, 1.6); self.ch.view(8, 200, -30, 15)

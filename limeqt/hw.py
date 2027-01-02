@@ -15,7 +15,8 @@ from subopt import device, mains as MM, measure as M
 from subopt.apo import CHANNELS
 from subopt.i18n import tr
 from subopt.minidsp_cli import PEQ_SLOTS
-from .base import APP, t
+from . import trouble
+from .base import APP, over, t
 
 HOME = os.path.expanduser("~")
 CONFIG = os.path.join(HOME, ".limealign_qt.json")
@@ -324,7 +325,7 @@ class Job(QtCore.QObject):
     """One background job for the whole program: the microphone and the miniDSP are shared. Questions are asked in the main window."""
     logged = QtCore.Signal(str); statused = QtCore.Signal(str, float); progressed = QtCore.Signal(str, float)
     busy_changed = QtCore.Signal(bool); data = QtCore.Signal(object)
-    _ask = QtCore.Signal(str, bool, object, object); _end = QtCore.Signal(object, object, object)
+    _ask = QtCore.Signal(str, object, object, object); _end = QtCore.Signal(object, object, object)
 
     def __init__(self, win):
         super().__init__(win)
@@ -345,7 +346,7 @@ class Job(QtCore.QObject):
             try:
                 res = fn()
             except Exception as e:              # noqa: BLE001 — the reason is shown to the person
-                err = str(e) or type(e).__name__
+                err = e
             finally:
                 if self.rig is not None:
                     self.rig.release()          # the subs must not stay muted
@@ -355,11 +356,11 @@ class Job(QtCore.QObject):
     def _finish(self, cb, res, err):
         self._on = False; self.busy_changed.emit(False)
         if err is not None:
-            self.logged.emit(t("Ошибка: ", "Error: ") + tr(err))
+            self.logged.emit(t("Ошибка: ", "Error: ") + tr(str(err) or type(err).__name__))
             if cb[1]:
                 cb[1](err)
             if not self.stop_ev.is_set():
-                W.QMessageBox.warning(self.win, APP, tr(err))
+                trouble.show(self.win, err)
         elif cb[0]:
             cb[0](res)
 
@@ -372,24 +373,27 @@ class Job(QtCore.QObject):
                 pass
 
     # ---- from the background thread
-    def _q(self, text, retry):
+    def _q(self, text, err=None):
         ev, box = threading.Event(), {}
-        self._ask.emit(text, retry, ev, box)
+        self._ask.emit(text, err, ev, box)
         while not ev.wait(0.1):
             if self.stop_ev.is_set():
                 return False
         return box.get("ok", False)
 
     def ask(self, text):
-        return self._q(text, False)
+        return self._q(text)
 
-    def retry(self, text):
-        return self._q(text, True)
+    def retry(self, err):
+        """The equalizer did not take a command: explain the error and ask whether to try again."""
+        return self._q("", err)
 
-    def _show(self, text, retry, ev, box):
-        B = W.QMessageBox.StandardButton
-        b = W.QMessageBox.question(self.win, APP, tr(text), (B.Retry if retry else B.Ok) | B.Cancel, B.Retry if retry else B.Ok)
-        box["ok"] = b in (B.Ok, B.Retry); ev.set()
+    def _show(self, text, err, ev, box):
+        b = W.QMessageBox.StandardButton
+        try:
+            box["ok"] = trouble.show(self.win, err, again=True) if err is not None else W.QMessageBox.question(over(self.win), APP, tr(text), b.Ok | b.Cancel, b.Ok) == b.Ok
+        finally:
+            ev.set()                            # the job waits for the answer
 
     def log(self, text):
         self.logged.emit(tr(text))

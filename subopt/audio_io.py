@@ -29,7 +29,20 @@ def _tap(x, fs):
 
 
 class AudioError(Exception):
-    pass
+    """facts: what was asked of the device and what it has. The window with the error explains them to the person."""
+
+    def __init__(self, text, **facts):
+        super().__init__(text); self.facts = facts
+
+
+def _facts(sd, dev, out, channels, fs):
+    """What the device that did not open is able to do. None for a number that cannot be found out."""
+    f = dict(out=out, channels=int(channels), fs=int(fs), name="", has=None, rate=None)
+    try:
+        d = sd.query_devices(dev, "output" if out else "input"); f.update(name=d["name"], has=int(d["max_output_channels" if out else "max_input_channels"]), rate=int(d["default_samplerate"]))
+    except Exception:              # noqa: BLE001 — there is no such device at all
+        pass
+    return f
 
 
 def _sd():
@@ -81,12 +94,15 @@ class SoundCard:
     @staticmethod
     def devices():
         sd = _sd()
-        apis = sd.query_hostapis()
         out = []
-        for i, d in enumerate(sd.query_devices()):
-            out.append(dict(index=i, name=d["name"], api=apis[d["hostapi"]]["name"],
-                            max_in=d["max_input_channels"], max_out=d["max_output_channels"],
-                            sr=d["default_samplerate"]))
+        try:
+            apis = sd.query_hostapis()
+            for i, d in enumerate(sd.query_devices()):
+                out.append(dict(index=i, name=d["name"], api=apis[d["hostapi"]]["name"],
+                                max_in=d["max_input_channels"], max_out=d["max_output_channels"],
+                                sr=d["default_samplerate"]))
+        except Exception as e:     # noqa: BLE001 — PortAudio could not ask the system
+            raise AudioError(f"ошибка звуковой карты: {e}") from e
         return out
 
     def abort(self):
@@ -151,10 +167,10 @@ class SoundCard:
             raise
         except Exception as e:          # noqa: BLE001 — PortAudio errors are shown to the user
             if self.exclusive and (xi or xo) and not started:
-                if self.ask is not None and self.ask(f"{EXCLUSIVE_FAIL}.\n\n{e}\n\nПродолжить в общем режиме?"):
+                if self.ask is not None and self.ask(f"{EXCLUSIVE_FAIL}.\n\nПродолжить в общем режиме? Звук пойдёт через микшер Windows, замеру это обычно не мешает."):
                     self.exclusive = False; return self.playrec(stim, fs, extra_s)
                 raise AudioError(EXCLUSIVE_FAIL) from e
-            raise AudioError(f"ошибка звуковой карты: {e}") from e
+            out = "OutputStream" in str(e); raise AudioError(f"ошибка звуковой карты: {e}", **_facts(sd, self.out_dev if out else self.in_dev, out, self.n_out if out else n_in, fs)) from e
         self.progress = 1.0
         if st["err"]:
             raise AudioError(st["err"] + " — повторите замер, закройте другие аудиопрограммы")
@@ -175,7 +191,7 @@ class MicStream:
             self.stream = sd.InputStream(device=dev, channels=channel + 1, samplerate=fs, dtype="float32", blocksize=int(fs * 0.02), callback=cb, extra_settings=wasapi(sd, dev, exclusive))
             self.stream.start()
         except Exception as e:      # noqa: BLE001
-            raise AudioError(EXCLUSIVE_FAIL if exclusive else f"ошибка звуковой карты: {e}") from e
+            raise AudioError(EXCLUSIVE_FAIL if exclusive else f"ошибка звуковой карты: {e}", **_facts(sd, dev, False, channel + 1, fs)) from e
 
     def read(self):
         out = []
@@ -211,7 +227,7 @@ class Generator:
             self.stream = sd.OutputStream(device=out_dev, channels=n_out, samplerate=fs, dtype="float32", blocksize=1024, callback=cb, extra_settings=wasapi(sd, out_dev, exclusive, True))
             self.stream.start()
         except Exception as e:      # noqa: BLE001
-            raise AudioError(EXCLUSIVE_FAIL if exclusive else f"ошибка звуковой карты: {e}") from e
+            raise AudioError(EXCLUSIVE_FAIL if exclusive else f"ошибка звуковой карты: {e}", **_facts(sd, out_dev, True, n_out, fs)) from e
 
     def now(self):
         """The frequency playing now (for a tone and a sweep)."""

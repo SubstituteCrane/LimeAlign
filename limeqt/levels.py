@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt
 
 from subopt import dsp, gainmatch as G
 from . import base as B, hw as H
-from .chart import Chart, Grip
+from .chart import FINE, Chart, Grip
 from .base import t, label, button, DockPage
 
 
@@ -58,7 +58,7 @@ class LevelsPage(DockPage):
             x = got.get(s["id"]); col = ch.colour(f"sub:{s['id']}", B.sub_color(p, i))
             if x is None:
                 continue
-            f = dsp.log_grid(max(10, x[0][0]), min(300, x[0][-1]), 48); ys.append(ch.response(f, dsp.interp_complex(x[0], x[1], f), s["name"], col, 1.6, alpha=0.6, shift=x[2], key=f"sub:{s['id']}"))
+            f = dsp.log_grid(max(10, x[0][0]), min(300, x[0][-1]), FINE); ys.append(ch.response(f, dsp.interp_fine(x[0], x[1], f), s["name"], col, 1.6, alpha=0.6, shift=x[2], key=f"sub:{s['id']}"))
         lo, hi = 50, 100; self.low = None; ends = (min(15, a * 0.92), max(150, b * 1.08))
         if ys:
             z = np.concatenate(ys); lo = self.low = max(np.percentile(z, 3) - 4, z.max() - 55); hi = z.max() + 4
@@ -110,7 +110,7 @@ class LevelsPage(DockPage):
         for i, s in enumerate(p.subs):
             if s["id"] in got and s["id"] in L.lv and f"sub:{s['id']}" not in ch.off():
                 lines.append((L.lv[s["id"]] + p.trim.get(s["id"], 0.0), s["name"], ch.colour(f"sub:{s['id']}", B.sub_color(p, i))))
-        lines.sort(); font = self.font(); font.setPointSizeF(10); font.setBold(True); names = [f"{name} · {y:.1f} {d}" for y, name, _c in lines]; fit = self.sizes(a, b, font, names); self.place = (fit, (a, b, font, names)); short, out, left = fit
+        lines.sort(); font = self.font(); font.setPointSizeF(B.pts(10)); font.setBold(True); names = [f"{name} · {y:.1f} {d}" for y, name, _c in lines]; fit = self.sizes(a, b, font, names); self.place = (fit, (a, b, font, names)); short, out, left = fit
         for n, (y, _name, col) in enumerate(lines):      # the name above the upper line and below the lower one; beside the band when it is too narrow
             add(pg.PlotDataItem([u, v], [y, y], pen=pg.mkPen(col, width=4)), 6); tx = pg.TextItem(names[n], color=col, anchor=((1.05 if left else -0.05) if out else 0, 0 if n == 0 and len(lines) > 1 else 1), fill=pg.mkBrush(B.PLOT) if out else None); tx.setFont(font); tx.setPos(v if out and not left else u, y); add(tx, 8)
         if len(lines) > 1 and lines[-1][0] - lines[0][0] >= 0.5:

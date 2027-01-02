@@ -45,8 +45,8 @@ class Step(W.QAbstractButton):
             p.setPen(QtGui.QPen(C(B.FAINT), 1.4)); p.setBrush(C(B.BAR)); p.drawEllipse(z); p.setPen(C(B.MUTED)); p.drawText(z, Qt.AlignmentFlag.AlignCenter, str(self.n))
         if self.small:
             return p.end()
-        L = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter; f.setPointSizeF(11); f.setWeight(QtGui.QFont.Weight.DemiBold if on or self.ok else QtGui.QFont.Weight.Medium); p.setFont(f); p.setPen(C(B.FG if on or self.ok else B.MUTED)); p.drawText(QtCore.QRectF(50, y - 11, w - 54, 20), L, self.name)
-        f.setPointSizeF(9); f.setWeight(QtGui.QFont.Weight.Normal); p.setFont(f); p.setPen(C(B.MUTED)); p.drawText(QtCore.QRectF(50, y + 9, w - 54, 18), L, p.fontMetrics().elidedText(self.sub, Qt.TextElideMode.ElideRight, w - 56)); p.end()
+        L = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter; f.setPointSizeF(B.pts(11)); f.setWeight(QtGui.QFont.Weight.DemiBold if on or self.ok else QtGui.QFont.Weight.Medium); p.setFont(f); p.setPen(C(B.FG if on or self.ok else B.MUTED)); p.drawText(QtCore.QRectF(50, y - 11, w - 54, 20), L, self.name)
+        f.setPointSizeF(B.pts(9)); f.setWeight(QtGui.QFont.Weight.Normal); p.setFont(f); p.setPen(C(B.MUTED)); p.drawText(QtCore.QRectF(50, y + 9, w - 54, 18), L, p.fontMetrics().elidedText(self.sub, Qt.TextElideMode.ElideRight, w - 56)); p.end()
 
     key = ""
     before = False                              # is the previous step done: the line above has its colour
@@ -127,4 +127,4 @@ class Meter(W.QAbstractButton):
         p.drawPixmap(QtCore.QPointF(6, h / 2 - 8), pix("mic", B.FG if text else B.MUTED, 16)); p.setPen(Qt.PenStyle.NoPen); n = round(max(0.0, min(1.0, share)) * self.N)
         for i in range(self.N):
             p.setBrush(C(B.LINE if i >= n else B.BAD if over else B.WARN if i >= self.N - 2 else B.GOOD)); p.drawRoundedRect(QtCore.QRectF(28 + 5 * i, h / 2 - 5.5, 3, 11), 1, 1)
-        f = self.font(); f.setPointSizeF(9.5); p.setFont(f); p.setPen(C(B.BAD if over else B.FG if text else B.MUTED)); p.drawText(QtCore.QRectF(28 + 5 * self.N + 5, 0, self.width() - 92, h), Qt.AlignmentFlag.AlignVCenter, text or "SPL"); p.end()
+        f = self.font(); f.setPointSizeF(B.pts(9.5)); p.setFont(f); p.setPen(C(B.BAD if over else B.FG if text else B.MUTED)); p.drawText(QtCore.QRectF(28 + 5 * self.N + 5, 0, self.width() - 92, h), Qt.AlignmentFlag.AlignVCenter, text or "SPL"); p.end()

@@ -106,7 +106,7 @@ The calculation is the same. Only the way the filters reach your equalizer chang
 
 ### Charts
 
-All charts work the same way. A right click opens the menu: smoothing, colours, hiding curves, frozen copies for comparison, the difference of two curves, two marks with the distance between them, notes, copying as a picture or as numbers. The hint at the cursor says in plain words what the subs do to each other at that frequency.
+Curves are drawn with 192 points per octave, so the lines are smooth. All charts work the same way. A right click opens the menu: smoothing, colours, hiding curves, frozen copies for comparison, the difference of two curves, two marks with the distance between them, notes, copying as a picture or as numbers. The hint at the cursor says in plain words what the subs do to each other at that frequency.
 
 ### Where to put the subs
 
@@ -133,7 +133,8 @@ Impulse with the arrival of each sub, waterfall, spectrogram, decay time (T60), 
 
 - **Advice** looks at your project and says what to do next or what looks wrong, often with a button that fixes it.
 - **Bass physics** is a searchable guide of twelve articles, from the basics to the numbers: room modes, what an equalizer can and cannot fix, placement, crossovers, myths.
-- **SPL meter** with a live spectrum, and a **tone generator** that can play on one chosen sub.
+- **SPL meter** with a live spectrum, and a **tone generator** that can play on one chosen sub. Both windows stay on top of the others; a tick turns this off.
+- **Errors in plain words**: the window says what happened, why, and what to do, and a button leads to the place where it is fixed.
 - **Simulator**: try everything, uploads and feedback included, with no hardware and no sound.
 
 ![Bass physics, the article on placement](docs/bass-physics.png)

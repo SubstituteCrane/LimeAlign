@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 from subopt import dsp, measure as M, profile as PF
 from subopt.i18n import tr
 from . import base as B, hw as H
-from .chart import Chart
+from .chart import FINE, Chart
 from .live import MicStrip
 from .base import t, label, button, row, check, combo, frame, Segments, DockPage, clear_layout, LogBox
 from .icons import pix
@@ -48,7 +48,7 @@ class Cell(W.QFrame):
         for i in range(4):
             y = r.top() + r.height() * i / 3; p.drawLine(QtCore.QPointF(r.left(), y), QtCore.QPointF(r.right(), y))
         x = r.left() + (np.log10(self.f) - a) / (b - a) * r.width(); y = r.bottom() - (np.clip(self.y, lo, hi) - lo) / (hi - lo) * r.height(); path = QtGui.QPolygonF([QtCore.QPointF(float(u), float(v)) for u, v in zip(x, y)]); p.setPen(QtGui.QPen(C(self.color), 1.8)); p.drawPolyline(path)
-        p.drawPixmap(QtCore.QPointF(9, h - 20), pix("check", B.GOOD, 12, 1.8)); f = self.font(); f.setPointSizeF(8.5); p.setFont(f); p.setPen(C(B.MUTED)); p.drawText(QtCore.QRectF(26, h - 24, w - 64, 20), Qt.AlignmentFlag.AlignVCenter, p.fontMetrics().elidedText(self.note, Qt.TextElideMode.ElideRight, w - 64)); p.end()
+        p.drawPixmap(QtCore.QPointF(9, h - 20), pix("check", B.GOOD, 12, 1.8)); f = self.font(); f.setPointSizeF(B.pts(8.5)); p.setFont(f); p.setPen(C(B.MUTED)); p.drawText(QtCore.QRectF(26, h - 24, w - 64, 20), Qt.AlignmentFlag.AlignVCenter, p.fontMetrics().elidedText(self.note, Qt.TextElideMode.ElideRight, w - 64)); p.end()
 
 
 class MicPage(DockPage):
@@ -129,7 +129,7 @@ class MicPage(DockPage):
     def curve_of(self, m):
         k = id(m); n = self.ch.st.get("smooth", 12); x = self.kept.get(k)
         if x is None or x[0] is not m or x[1] != n:
-            f = dsp.log_grid(max(10, m.freq[0]), min(200, m.freq[-1]), 24); x = self.kept[k] = (m, n, f, self.ch.level(f, dsp.interp_complex(m.freq, m.H, f)))
+            f = dsp.log_grid(max(10, m.freq[0]), min(200, m.freq[-1]), 96); x = self.kept[k] = (m, n, f, self.ch.level(f, dsp.interp_fine(m.freq, m.H, f)))
         return x[2], x[3]
 
     def cells(self):
@@ -331,6 +331,6 @@ class MicPage(DockPage):
             ms += [(m, t("Все вместе, только для проверки", "All together, only a check"), B.MUTED, True, "sum")] if m else []; ms += [(n, t("Шум", "Noise"), B.CURVES[4], True, "noise")] if n else []
         ys = []
         for m, name, col, d, key in ms:
-            f = dsp.log_grid(max(10, m.freq[0]), min(300, m.freq[-1]), 48); ys.append(ch.response(f, dsp.interp_complex(m.freq, m.H, f), name, col, 1.3 if d and self.kind.value != "near" else 2.2, d, 0.7 if d and self.kind.value != "near" else 1.0, key=key))
+            f = dsp.log_grid(max(10, m.freq[0]), min(300, m.freq[-1]), FINE); ys.append(ch.response(f, dsp.interp_fine(m.freq, m.H, f), name, col, 1.3 if d and self.kind.value != "near" else 2.2, d, 0.7 if d and self.kind.value != "near" else 1.0, key=key))
         if ys:
             a = np.concatenate(ys); ch.view(10, 200, max(np.percentile(a, 2) - 4, a.max() - 70), a.max() + 4)

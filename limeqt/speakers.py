@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt
 from subopt import device, dsp, mains as MM, optimizer as O
 from subopt.i18n import tr
 from . import base as B, hw as H
-from .chart import Chart, param
+from .chart import FINE, Chart, param
 from .base import t, label, button, row, check, num, combo, frame, Segments, DockPage
 from .physics import ask
 
@@ -155,7 +155,7 @@ class SpeakersPage(DockPage):
             r = MM.align(f, sub, H_, o, d_max=max(0.0, min(20.0, cap - max(q["delay_ms"] for q in base))), d_step=dev["delay_step"] if dev and dev["delay_step"] else 0.01, polarity=not dev or dev["polarity"], allpass=slots, spk_shift=shift)
         except ValueError as e:
             self.kp.setText(tr(str(e))); return self.draw()
-        self.prm = dict(r, base=s["name"] if s else "", shift=shift); self.data = (f, sub, H_); a, b = r["before"], r["after"]; self.kp.setText(t("Гашение у раздела: ", "Cancellation at the crossover: ") + f"{a:.1f} <span style='color:{B.MUTED}'>→</span> <span style='color:{B.GOOD if b < 3 else B.WARN}'>{b:.1f}</span> " + t("дБ", "dB")); x = []
+        self.prm = dict(r, base=s["name"] if s else "", shift=shift); g = dsp.log_grid(f[0], f[-1], FINE); self.data = (g, O.predict(ms, par, cons, g, with_hp=par is not None, interp=dsp.interp_fine), {k: dsp.interp_fine(m.freq, m.H, g) for k, m in spk.items()}); a, b = r["before"], r["after"]; self.kp.setText(t("Гашение у раздела: ", "Cancellation at the crossover: ") + f"{a:.1f} <span style='color:{B.MUTED}'>→</span> <span style='color:{B.GOOD if b < 3 else B.WARN}'>{b:.1f}</span> " + t("дБ", "dB")); x = []
         q = [t(f"задержка +{r['delay_ms']:.2f} мс", f"delay +{r['delay_ms']:.2f} ms")] * (r["delay_ms"] > 0) + [t("перевернуть полярность", "invert the polarity")] * bool(r["invert"]) + [f"all-pass {fr:g} {t('Гц', 'Hz')}, Q {z:g}" for fr, z in r["allpass"]]; x.append("<b>" + t("Сабы, все одинаково: ", "All subs alike: ") + "</b>" + (", ".join(q) if q else t("ничего менять не нужно", "nothing to change")) + ".")
         if shift:
             x.append("<b>" + t("Сцена: ", "Stage: ") + "</b>" + self.how(list(shift), next(iter(shift.values()))))
@@ -177,7 +177,7 @@ class SpeakersPage(DockPage):
             self.ch.curve(f, y(S), t("Сабы", "Subs"), B.CURVES[1], 1.4, alpha=0.8, key="subs"); self.ch.curve(f, y(M), t(*NAMES[k]), B.CURVES[0], 1.4, alpha=0.8, key="spk")
         self.ch.curve(f, a, t("Вместе сейчас", "Together now"), B.MUTED, 1.8, True, key="before"); self.ch.curve(f, b, t("Вместе после", "Together after"), B.MAIN, 3.0, z=4, key="after"); c = self.m(k, "chk"); ys = [a, b]
         if c is not None:
-            q = y(dsp.interp_complex(c.freq, c.H, f)); q = q - float(np.median(q - b)); self.ch.curve(f, q, t("Проверочный замер", "Verification"), B.ACC, 2.2, z=5, key="check"); ys.append(q)
+            q = y(dsp.interp_fine(c.freq, c.H, f)); q = q - float(np.median(q - b)); self.ch.curve(f, q, t("Проверочный замер", "Verification"), B.ACC, 2.2, z=5, key="check"); ys.append(q)
         z = np.concatenate(ys); self.ch.view(f[0], f[-1], max(z.min() - 3, z.max() - 45), z.max() + 5)
 
     def save(self):

@@ -50,9 +50,14 @@ def curve(f, pts):
 
 def smooth(f, pts):
     """A smooth curve through the points (monotone cubic over the logarithm of frequency): no extra humps between them, flat beyond the ends."""
-    a = np.array(sorted((float(x), float(y)) for x, y in pts)); x, y = np.log(a[:, 0]), a[:, 1]; q = np.clip(np.log(f), x[0], x[-1])
+    a = np.array(sorted((float(x), float(y)) for x, y in pts)); return cubic(np.log(a[:, 0]), a[:, 1], np.log(f))
+
+
+def cubic(x, y, q):
+    """Monotone cubic through the points (x grows), at q."""
+    q = np.clip(q, x[0], x[-1])
     if len(x) < 2:
-        return np.full(len(f), y[0])
+        return np.full(len(q), y[0])
     h = np.diff(x); d = np.diff(y) / h
     if len(x) == 2:
         return y[0] + d[0] * (q - x[0])

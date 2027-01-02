@@ -51,7 +51,7 @@ class RoomPlan(W.QWidget):
     def paintEvent(self, _e):
         if self.drag is None:
             self.fit()
-        p = QtGui.QPainter(self); p.setRenderHint(p.RenderHint.Antialiasing); C = QtGui.QColor; F = QtCore.QRectF; x0, y0, x1, y1 = self.box; a, b = self.px(x0, y0), self.px(x1, y1); p.setPen(QtGui.QPen(C(B.FAINT), 2)); p.setBrush(C(B.PANEL)); p.drawRoundedRect(F(a, b), 5, 5); mid = Qt.AlignmentFlag.AlignCenter; f = self.font(); small = QtGui.QFont(f); small.setPointSizeF(8.5); bold = QtGui.QFont(f); bold.setWeight(QtGui.QFont.Weight.DemiBold)
+        p = QtGui.QPainter(self); p.setRenderHint(p.RenderHint.Antialiasing); C = QtGui.QColor; F = QtCore.QRectF; x0, y0, x1, y1 = self.box; a, b = self.px(x0, y0), self.px(x1, y1); p.setPen(QtGui.QPen(C(B.FAINT), 2)); p.setBrush(C(B.PANEL)); p.drawRoundedRect(F(a, b), 5, 5); mid = Qt.AlignmentFlag.AlignCenter; f = self.font(); small = QtGui.QFont(f); small.setPointSizeF(B.pts(8.5)); bold = QtGui.QFont(f); bold.setWeight(QtGui.QFont.Weight.DemiBold)
         c = self.px(0, y0); half = self.wide * 50 * self.k; p.setPen(Qt.PenStyle.NoPen); p.setBrush(C(B.FAINT)); p.drawRoundedRect(F(c.x() - half * 0.68, c.y() + 7, half * 1.36, 6), 3, 3); p.setPen(C(B.MUTED)); p.setFont(small); p.drawText(F(c.x() - 60, c.y() + 15, 120, 16), mid, t("экран", "screen"))
         p.setBrush(Qt.BrushStyle.NoBrush); p.setPen(QtGui.QPen(C(B.FAINT), 1.5))
         for x in (c.x() - half, c.x() + half):

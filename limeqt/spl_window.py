@@ -11,11 +11,10 @@ from PySide6 import QtCore, QtWidgets as W
 from PySide6.QtCore import Qt
 
 from subopt import audio_io
-from subopt.i18n import tr
 from subopt.spl import SplEngine
-from . import base as B, hw as H
+from . import base as B, hw as H, trouble
 from .chart import Chart
-from .base import t, label, button, row, check, num, combo, frame, Segments
+from .base import t, label, button, row, num, frame, Segments, Elided, SideWindow
 
 
 class Bar(W.QWidget):
@@ -38,10 +37,10 @@ class Bar(W.QWidget):
         p.setBrush(QtGui.QColor(B.FG)); p.drawRect(QtCore.QRectF(min(w - 2, x(self.m)), 0, 2, h))
 
 
-class SplWindow(W.QDialog):
+class SplWindow(SideWindow):
     def __init__(self, app):
-        super().__init__(app, Qt.WindowType.Window)
-        self.app = app; self.cfg = app.cfg; self.setWindowTitle(t("SPL-метр · ", "SPL meter · ") + B.APP); self.setObjectName("page"); self.resize(860, 560)
+        super().__init__(app, "spl_top")
+        self.cfg = app.cfg; self.setWindowTitle(t("SPL-метр · ", "SPL meter · ") + B.APP); self.resize(860, 560)
         self.stream = None; self.eng = None; self.q = collections.deque(maxlen=600); self.w8, self.tau = "C", "S"; self.k = 0
         v = W.QVBoxLayout(self); v.setContentsMargins(12, 12, 12, 12); v.setSpacing(8)
         # --- access
@@ -50,7 +49,7 @@ class SplWindow(W.QDialog):
         g.addLayout(row(button(t("Включить микрофон", "Turn the microphone on"), self.allow, "go"), None)); v.addWidget(self.gate)
         self.body = W.QWidget(); v.addWidget(self.body, 1); h = W.QHBoxLayout(self.body); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(8)
         left, L = frame(); left.setFixedWidth(312); h.addWidget(left)
-        self.big = label("—"); self.big.setStyleSheet("font-size: 46pt; font-weight: 700;"); self.unit = label("дБ", "h")
+        self.big = label("—"); self.big.setStyleSheet(B.css("font-size: 46pt; font-weight: 700;")); self.unit = label("дБ", "h")
         L.addLayout(row(self.big, self.unit, None)); self.bar = Bar(); L.addWidget(self.bar)
         self.trust = label("", "muted", True); L.addWidget(self.trust)
         s1 = Segments([("A", "A"), ("C", "C"), ("Z", "Z")], self.w8); s2 = Segments([("F", "Fast"), ("S", "Slow")], self.tau)
@@ -75,9 +74,7 @@ class SplWindow(W.QDialog):
         c2, a = frame(None, (10, 8, 10, 8)); self.rng = Segments([("bass", t("Бас", "Bass")), ("full", t("Весь диапазон", "Full range"))], "bass")
         self.rng.changed.connect(lambda _k: self.view())
         a.addLayout(row(label(t("Спектр сейчас, полосы 1/12 октавы", "Spectrum now, 1/12-octave bands"), "h"), None, self.rng)); self.spec = Chart("", d, key="spl.spec", marks=False); a.addWidget(self.spec); r.addWidget(c2, 3)
-        self.top = check(t("Поверх других окон", "Keep on top"), self.cfg.flags.get("spl_top", True), self.set_top)
-        self.dev = label("", "muted"); v.addLayout(row(self.dev, None, self.top))
-        self.set_top(self.top.isChecked())
+        self.dev = Elided("", "muted"); self.help = button(t("Что делать?", "What to do?"), lambda: trouble.show(self.app, self.err)); self.help.hide(); h = row(self.dev, self.help, self.top); h.setStretch(0, 1); v.addLayout(h)
         self.c_h = self.hist.curve([-60, 0], [0, 0], t("Уровень", "Level"), B.ACC, 2.0, key="level"); self.c_s = self.spec.curve([10, 20], [0, 0], t("Спектр", "Spectrum"), B.ACC, 2.0, key="spec"); self.hist.on_change = self.spec.on_change = self.recolour
         self.tm = QtCore.QTimer(self, interval=50); self.tm.timeout.connect(self.tick); app.job.busy_changed.connect(self.job_changed)
         self.view()
@@ -88,11 +85,6 @@ class SplWindow(W.QDialog):
             c.setPen(pg.mkPen(ch.colour(k, B.ACC), width=2.0)); ch.drawn[0]["color"] = ch.colour(k, B.ACC)
 
     # ---- microphone
-    def set_top(self, on):
-        vis = self.isVisible(); self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, on); self.cfg.flags["spl_top"] = bool(on); self.cfg.save()
-        if vis:
-            self.show()
-
     def allow(self):
         self.cfg.hw["enabled"] = True; self.cfg.save(); self.app.hw_changed(); self.open_mic()
 
@@ -105,7 +97,7 @@ class SplWindow(W.QDialog):
         self.app.ear.close(); self.app.ear.wait = time.time() + 0.5; self.close_mic(); hw = self.cfg.hw; self.gate.setVisible(not hw["enabled"]); self.body.setVisible(bool(hw["enabled"]))
         if not hw["enabled"]:
             return
-        self.cal = H.load_cal(hw); self.off, self.how = H.mic_offset(self.cfg, self.cal); self.err = ""
+        self.cal = H.load_cal(hw); self.off, self.how = H.mic_offset(self.cfg, self.cal); self.err = None
         fs = int(hw["sweep"]["fs"])
         if self.eng is None or self.eng.fs != fs or getattr(self, "eng_cal", "") != H.cal_file(hw):
             self.eng = SplEngine(fs, self.cal, self.off); self.eng_cal = H.cal_file(hw)
@@ -120,10 +112,10 @@ class SplWindow(W.QDialog):
                     raise audio_io.AudioError(t(f"микрофон «{name}» не найден", f"microphone “{name}” not found"))
                 self.stream = audio_io.MicStream(i, int(hw["in_ch"]) - 1, fs, exclusive=bool(hw["exclusive"]) and not H.APO)
             except Exception as e:              # noqa: BLE001
-                self.err = tr(str(e))
+                self.err = e
         audio_io.TAP = self.tap
         name = t("симулятор (проверочный шум)", "simulator (test noise)") if hw["backend"] == "sim" else (hw["in_dev"] or t("вход по умолчанию", "default input"))
-        self.dev.setText(t("Микрофон: ", "Microphone: ") + name + (f"  ·  {self.err}" if self.err else "")); self.show_trust(); self.tm.start()
+        self.dev.setText(t("Микрофон: ", "Microphone: ") + name + (f"  ·  {trouble.brief(self.err)}" if self.err else "")); self.dev.setStyleSheet(f"color: {B.WARN};" if self.err else ""); self.help.setVisible(bool(self.err)); self.show_trust(); self.tm.start()
 
     def close_mic(self):
         self.tm.stop(); audio_io.TAP = None
@@ -147,9 +139,6 @@ class SplWindow(W.QDialog):
 
     def closeEvent(self, e):
         self.close_mic(); self.app.spl_text(None); super().closeEvent(e)
-
-    def reject(self):
-        self.close()
 
     # ---- readings
     def pick(self, a, k):
@@ -190,7 +179,7 @@ class SplWindow(W.QDialog):
         r = self.eng.read(self.w8, self.tau)
         if r is None:
             return
-        self.big.setText(f"{r['L']:.1f}"); self.big.setStyleSheet(f"font-size: 46pt; font-weight: 700; color: {B.BAD if r['clip'] else B.FG};")
+        self.big.setText(f"{r['L']:.1f}"); self.big.setStyleSheet(B.css(f"font-size: 46pt; font-weight: 700; color: {B.BAD if r['clip'] else B.FG};"))
         self.bar.set(r["L"], r["max"]); s = int(r["seconds"])
         for k, w in self.st.items():
             w.setText("—" if r[k] is None else f"{r[k]:.1f}")

@@ -150,10 +150,13 @@ EN = {
 
 # ---------------------------------------------------------------- fragments (long ones first)
 PHRASES = [
+    ("сабсоник не помещается в кроссовер", "the subsonic does not fit into the crossover"), ("выход miniDSP должен быть от 1 до 4", "the miniDSP output must be 1 to 4"), ("неверная маршрутизация входов miniDSP", "wrong miniDSP input routing"),
+    ("усиление выше +6 дБ не загружается", "gain above +6 dB cannot be written"), ("усиление на выходе должно быть от -60 до +6 дБ", "the output gain must be from -60 to +6 dB"),
+    ("это не файл WAV", "this is not a WAV file"), ("неподдерживаемый формат WAV", "this WAV format is not supported"), ("в файле WAV нет данных", "the WAV file has no data"),
     ("Общее для всех сабов (вход miniDSP):", "Shared by all subs (miniDSP input):"), ("Общее для всех сабов", "Shared by all subs"),
     ("монопольный режим не включился: устройство занято другой программой или не поддерживает эту частоту и число каналов",
      "exclusive mode did not start: the device is used by another program or does not support this rate and channel count"),
-    ("Продолжить в общем режиме?", "Continue in shared mode?"), ("общий PEQ: диапазон слишком узкий", "shared PEQ: the range is too narrow"),
+    ("Продолжить в общем режиме? Звук пойдёт через микшер Windows, замеру это обычно не мешает.", "Continue in shared mode? The sound goes through the Windows mixer, which usually does not harm a measurement."), ("общий PEQ: диапазон слишком узкий", "shared PEQ: the range is too narrow"),
     ("общий PEQ: ", "shared PEQ: "), (" биквадов, а на входе miniDSP только ", " biquads, but a miniDSP input has only "), ("неверный вход miniDSP", "wrong miniDSP input"),
     (", feedback_Input.txt на вход сабов", ", feedback_Input.txt for the subs' input"), (" и задержки/полярность из feedback_settings.txt", " and the delays/polarity from feedback_settings.txt"),
     ("Добавьте замер тишины (RTA в REW без сигнала, экспорт в текст) и отметьте его как «Шум помещения»: программа посчитает запас сигнал/шум для каждого замера.",

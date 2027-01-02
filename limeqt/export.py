@@ -10,8 +10,8 @@ from PySide6.QtCore import Qt
 
 from subopt import dsp, export as E, optimizer as O
 from subopt.i18n import tr
-from . import base as B, hw as H
-from .chart import Chart
+from . import base as B, hw as H, trouble
+from .chart import FINE, Chart
 from .base import t, label, button, row, check, combo, frame, DockPage
 
 FS = ["44100", "48000", "88200", "96000", "176400", "192000"]
@@ -58,7 +58,7 @@ class ExportPage(DockPage):
             try:
                 self.saved(E.export_filters(d, dict(s, params=self.p.with_trim(s["params"])), self.p.subs, self.p.cons_list(), float(self.fs.currentText()), what), d)
             except OSError as e:
-                W.QMessageBox.warning(self, B.APP, str(e))
+                trouble.show(self.app, e, "save", d)
 
     def shot(self, path, title, curves, x0, x1):
         """A chart to a file: the same picture as in the program."""
@@ -83,8 +83,8 @@ class ExportPage(DockPage):
         try:
             if self.gv["points"].isChecked():
                 for q, parts in pts:
-                    ff = f[(f >= max(m.freq[0] for m in parts)) & (f <= min(m.freq[-1] for m in parts))]; cv = [(ff, dsp.smooth_db(ff, O.predict(parts, None, cons, ff, with_hp=False)), t("До", "Before"), B.MUTED, 1.8, True)]
-                    cv += [(ff, dsp.smooth_db(ff, O.predict([m], [prm[j]], [cons[j]], ff)), p.subs[j]["name"], B.sub_color(p, j), 1.4, False) for j, m in enumerate(parts)] + [(ff, dsp.smooth_db(ff, O.predict(parts, prm, cons, ff)), t("После", "After"), B.MAIN, 3, False)]
+                    ff = dsp.log_grid(max(15, max(m.freq[0] for m in parts)), min(200, min(m.freq[-1] for m in parts)), FINE); look = lambda *a, **k: dsp.smooth_view(ff, O.predict(*a, ff, interp=dsp.interp_fine, **k)); cv = [(ff, look(parts, None, cons, with_hp=False), t("До", "Before"), B.MUTED, 1.8, True)]
+                    cv += [(ff, look([m], [prm[j]], [cons[j]]), p.subs[j]["name"], B.sub_color(p, j), 1.4, False) for j, m in enumerate(parts)] + [(ff, look(parts, prm, cons), t("После", "After"), B.MAIN, 3, False)]
                     out.append(os.path.join(d, f"{base}_{E._clean(q['name'])}.{ext}")); self.shot(out[-1], f"{q['name']} · {s['name']}", cv, ff[0], ff[-1])
             if self.gv["filters"].isChecked():
                 fw = dsp.log_grid(10, 300, 48); out.append(os.path.join(d, f"{base}_filters.{ext}")); self.shot(out[-1], t("Фильтры · ", "Filters · ") + s["name"], [(fw, 20 * np.log10(np.abs(O.sub_filter(dict(prm[j], delay_ms=0.0, invert=False), cons[j], fw)) + 1e-6), x["name"], B.sub_color(p, j), 2.2, False) for j, x in enumerate(p.subs)], 10, 300)
@@ -97,7 +97,7 @@ class ExportPage(DockPage):
             if out:
                 self.saved(out, d)
         except OSError as e:
-            W.QMessageBox.warning(self, B.APP, str(e))
+            trouble.show(self.app, e, "save", out[-1] if out else d)
 
     def tpl_save(self):
         fn, _ = W.QFileDialog.getSaveFileName(self, t("Сохранить шаблон", "Save template"), "LimeAlign.limealign-template", "Lime Align (*.limealign-template)")
@@ -107,7 +107,7 @@ class ExportPage(DockPage):
                     json.dump(self.p.to_template(hardware=self.app.cfg.hw), fh, ensure_ascii=False, indent=1)
                 self.app.say(t("Шаблон сохранён.", "Template saved."))
             except OSError as e:
-                W.QMessageBox.warning(self, B.APP, str(e))
+                trouble.show(self.app, e, "save", fn)
 
     def tpl_load(self):
         fn, _ = W.QFileDialog.getOpenFileName(self, t("Загрузить шаблон", "Load template"), "", "Lime Align (*.limealign-template *.sublime-template)")
@@ -118,7 +118,7 @@ class ExportPage(DockPage):
                 d = json.load(fh)
             self.p.snapshot(t("Перед загрузкой шаблона", "Before loading a template")); hw = self.p.apply_template(d)
         except Exception as e:                  # noqa: BLE001
-            W.QMessageBox.warning(self, B.APP, tr(str(e))); return
+            trouble.show(self.app, e, "template", fn); return
         if isinstance(hw, dict) and self.app.yes(t("Применить и настройки оборудования из шаблона?", "Apply the hardware settings from the template too?")):
             keep = {k: self.app.cfg.hw[k] for k in ("exe", "link")}; self.app.cfg.hw.update({k: v for k, v in hw.items() if k in H.HW_DEFAULT}); self.app.cfg.hw.update(keep)      # the path to a program and the way to reach the device are never taken from someone else's file
             self.app.hw_changed()

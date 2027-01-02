@@ -12,16 +12,15 @@ from PySide6.QtCore import Qt
 
 import subopt.i18n as I18
 from subopt import device
-from subopt.i18n import tr
 from subopt.project import Project
-from . import base as B, chart as C, hw as H
+from . import base as B, chart as C, hw as H, trouble
 from .analysis import AnalysisPage
 from .base import t, label, button, many, Elided, Lime
 from .export import ExportPage
 from .fb import FeedbackPage
 from .generator import GeneratorWindow
 from .guide import AdvicePanel, HelpPage, way
-from .hardware import HardwarePage
+from .hardware import HardwarePage, SettingsWindow
 from .icons import icon, pix
 from .levels import LevelsPage
 from .live import Ear
@@ -40,7 +39,7 @@ MASK = "Lime Align (*.limealign *.sublime *.subopt)"
 
 class Main(W.QMainWindow):
     def __init__(self, cfg, project=None, page="meas", path="", dirty=False):
-        super().__init__(); self.cfg = cfg; self.project = self.default_names(project or self.blank()); self.path = path; self.dirty = dirty; self.job = H.Job(self); self.cur = None; self.stale = set(); self.splw = self.genw = self.placew = None; self.hook_charts(); self.ear = Ear(self); self.replacing = False; self.t_end = 0
+        super().__init__(); self.cfg = cfg; self.project = self.default_names(project or self.blank()); self.path = path; self.dirty = dirty; self.job = H.Job(self); self.cur = None; self.stale = set(); self.splw = self.genw = self.placew = self.setw = None; self.hook_charts(); self.ear = Ear(self); self.replacing = False; self.t_end = 0
         self.resize(1360, 820); self.setMinimumSize(1110, 560); root = W.QWidget(); root.setObjectName("page"); self.setCentralWidget(root); top = W.QHBoxLayout(root); top.setContentsMargins(0, 0, 0, 0); top.setSpacing(0)
         self.lime = Lime(); self.brand = label(B.APP, "brand"); self.brand.setToolTip(B.VERSION); self.pages = {}; self.step3 = "mic"; names = {"prep": t("Подготовка", "Preparation"), "levels": t("Уровни", "Levels"), "mic": t("Замеры", "Measurements"), "opt": t("Расчёт", "Run"), "fb": t("Проверка", "Verification"), "spk": t("Колонки", "Speakers"), "an": t("Анализ", "Analysis"), "export": t("Экспорт", "Export"), "help": t("Помощь", "Help"), "hw": t("Настройки", "Settings")}; self.names = names
         steps = [("prep",), ("levels",), ("mic", "meas"), ("opt",), ("fb",)]; more = [("spk", "spk"), ("an", "chart"), ("export", "out")]
@@ -49,7 +48,9 @@ class Main(W.QMainWindow):
             self.key(f"Ctrl+{i}", lambda k=k: self.show_step(k))
         v = W.QVBoxLayout(); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0); top.addLayout(v, 1); v.addWidget(self.top_line()); self.stack = W.QStackedWidget(); self.advice = AdvicePanel(self)
         for k, cls in (("meas", MeasPage), ("prep", PrepPage), ("levels", LevelsPage), ("mic", MicPage), ("opt", OptPage), ("fb", FeedbackPage), ("spk", SpeakersPage), ("an", AnalysisPage), ("export", ExportPage), ("hw", HardwarePage), ("help", HelpPage)):
-            self.pages[k] = cls(self); self.stack.addWidget(self.pages[k]); self.stale.add(k)
+            self.pages[k] = cls(self); self.stale.add(k)
+            if k != "hw":                        # the settings have a window of their own
+                self.stack.addWidget(self.pages[k])
         self.sp = W.QSplitter(); self.sp.setHandleWidth(8); self.sp.addWidget(self.stack); w = W.QWidget(); l1 = W.QVBoxLayout(w); l1.setContentsMargins(0, 12, 12, 12); l1.addWidget(self.advice); self.adw = w; self.sp.addWidget(w); self.sp.setStretchFactor(0, 1); self.sp.setCollapsible(0, False); self.sp.setCollapsible(1, False); self.sp.setSizes([1030, 330]); w.setVisible(bool(cfg.flags.get("advice", False))); v.addWidget(self.sp, 1); v.addWidget(self.bottom_line())
         self.key("F11", self.full); self.key("Ctrl+S", self.save); self.key("Ctrl+O", self.open); self.state = {k: x.saveState() for k, x in self.pages.items()}; [x.as_left() for x in self.pages.values()]
         j = self.job; j.busy_changed.connect(self.busy_changed); j.statused.connect(self.job_status); j.progressed.connect(self.job_progress); self.advice.counted.connect(self.count)
@@ -138,12 +139,40 @@ class Main(W.QMainWindow):
         self.show_page(self.step3 if k == "mic" else k)
 
     def show_page(self, k, fresh=False):
+        if k == "hw":
+            return self.open_settings()
+        self.close_settings(); self.show_(k, fresh)
+
+    def show_(self, k, fresh=False):
         B.close_popups(); ch = self.cur != k; self.nav[k].setChecked(True); self.cur = k; self.step3 = k if k in ("mic", "meas") else self.step3
         if k in self.stale or fresh:
             self.stale.discard(k); self.pages[k].refresh()
         elif ch and k == "help":
             self.pages[k].refresh()
         self.stack.setCurrentWidget(self.pages[k]); self.foot_state()
+
+    def open_settings(self, place=None):
+        """The settings open over the page, and the page stays as it was. place: what SettingsWindow.place() gave."""
+        B.close_popups()
+        if self.cur:
+            self.nav[self.cur].setChecked(True)
+        else:
+            self.show_("prep")
+        if self.setw is None:
+            self.setw = SettingsWindow(self, self.pages["hw"])
+        self.stale.discard("hw"); self.pages["hw"].refresh(); self.setw.start(place)
+
+    def settings_open(self):
+        return self.setw is not None and self.setw.isVisible()
+
+    def close_settings(self):
+        if self.settings_open():
+            self.setw.close()
+
+    def settings_closed(self):
+        """The page under the settings catches up with them."""
+        if self.cur in self.stale and not self.replacing:
+            self.show_(self.cur)
 
     def open_places(self):
         if self.placew is None:
@@ -161,8 +190,10 @@ class Main(W.QMainWindow):
 
     def refresh_all(self):
         H.places(self, self.project.settings); self.stale = set(self.pages); self.title(); self.advice.refresh()
-        if self.cur:
-            self.show_page(self.cur)
+        if self.settings_open():                 # the page under it is redrawn once, when the settings are closed
+            self.stale.discard("hw"); self.pages["hw"].refresh(); self.pages["opt"].dsp_state()
+        elif self.cur:
+            self.show_(self.cur)
             if self.cur != "opt":
                 self.pages["opt"].dsp_state()
         self.way()
@@ -196,10 +227,10 @@ class Main(W.QMainWindow):
         w = t("есть изменения", "unsaved changes") if self.dirty else "" if at is None else t("сохранён в ", "saved at ") + time.strftime("%H:%M", at) if time.strftime("%x", at) == time.strftime("%x") else t("сохранён ", "saved ") + time.strftime("%d.%m.%Y", at); self.facts.setText((w + "  ·  " if w else "") + x); self.foot_state()
 
     def say(self, text):
-        self.status.setText(text); self.status.setToolTip(text); self.t_end = time.time() + 9; self.foot_state(); QtCore.QTimer.singleShot(9200, self.title)
+        self.status.setText(text); self.status.setToolTip(text); self.t_end = time.time() + 9; self.setw.say(text) if self.settings_open() else None; self.foot_state(); QtCore.QTimer.singleShot(9200, self.title)
 
     def yes(self, text):
-        B.close_popups(); q = W.QMessageBox.StandardButton; return W.QMessageBox.question(self, B.APP, text, q.Ok | q.Cancel, q.Ok) == q.Ok
+        B.close_popups(); q = W.QMessageBox.StandardButton; return W.QMessageBox.question(B.over(self), B.APP, text, q.Ok | q.Cancel, q.Ok) == q.Ok
 
     def need_hw(self):
         if self.job.busy():
@@ -308,7 +339,7 @@ class Main(W.QMainWindow):
 
     def choose(self, text, *names, default=0):
         """A question with its own buttons → number of the pressed one. Esc and the cross mean the last one (cancel)."""
-        b = W.QMessageBox(W.QMessageBox.Icon.Question, B.APP, text, parent=self); r = W.QMessageBox.ButtonRole
+        b = B.front(W.QMessageBox(W.QMessageBox.Icon.Question, B.APP, text, parent=B.over(self))); r = W.QMessageBox.ButtonRole
         bt = [b.addButton(n, r.RejectRole if i == len(names) - 1 else r.AcceptRole if i == 0 else r.DestructiveRole) for i, n in enumerate(names)]
         b.setDefaultButton(bt[default]); b.setEscapeButton(bt[-1]); b.exec(); return bt.index(b.clickedButton()) if b.clickedButton() in bt else len(names) - 1
 
@@ -346,7 +377,7 @@ class Main(W.QMainWindow):
         try:
             p = Project.load(fn)
         except Exception as e:                   # noqa: BLE001
-            W.QMessageBox.warning(self, B.APP, t("Не удалось открыть: ", "Cannot open: ") + tr(str(e))); return False
+            trouble.show(self, e, "project", fn); return False
         self.cfg.recent = fn; self.cfg.save(); self.set_project(p, fn); return True
 
     def save(self):
@@ -361,7 +392,7 @@ class Main(W.QMainWindow):
         try:
             self.project.save(fn + ".tmp"); os.replace(fn + ".tmp", fn)
         except OSError as e:
-            W.QMessageBox.warning(self, B.APP, t("Не удалось сохранить: ", "Cannot save: ") + str(e)); return False
+            trouble.show(self, e, "save", fn); return False
         self.path = fn; self.dirty = False; self.cfg.recent = fn; self.cfg.save(); self.title(); self.say(t("Проект сохранён.", "Project saved.")); return True
 
     def autosave(self):
@@ -397,14 +428,14 @@ class Main(W.QMainWindow):
 
     def rebuild(self):
         """A new window in the same place: language and colours are needed by all elements at once."""
-        self.pages["opt"].manual(False); self.cfg.save(); shown = [k for k in ("splw", "genw") if getattr(self, k) is not None and getattr(self, k).isVisible()]; [getattr(self, k).close() for k in ("splw", "genw", "placew") if getattr(self, k) is not None]
+        self.pages["opt"].manual(False); self.cfg.save(); place = self.setw.place() if self.settings_open() else None; self.replacing = True; self.close_settings(); shown = [k for k in ("splw", "genw") if getattr(self, k) is not None and getattr(self, k).isVisible()]; [getattr(self, k).close() for k in ("splw", "genw", "placew") if getattr(self, k) is not None]
         w = Main(self.cfg, self.project, self.cur, self.path, self.dirty); w.step3 = self.step3; w.setGeometry(self.geometry()); w.showFullScreen() if self.isFullScreen() else w.showMaximized() if self.isMaximized() else w.show()
         for k, x in self.pages.items():
             w.pages[k].put_back(x.saveState())
             if hasattr(x, "kind") and x.kind.value != w.pages[k].kind.value:
                 w.pages[k].kind.set(x.kind.value); w.stale.add(k)
-        o, n = self.pages["opt"], w.pages["opt"]; n.vsubs.setChecked(o.vsubs.isChecked()); n.vph.setChecked(o.vph.isChecked()); n.where.set(o.where.value); w.sp.setSizes(self.sp.sizes()); w.show_page(self.cur, True); w.open_spl() if "splw" in shown else None; w.open_gen() if "genw" in shown else None
-        W.QApplication.instance().win = w; self.replacing = True; self.lime.tm.stop(); self.spl_b.tm.stop(); self.auto.stop(); self.close(); self.deleteLater()
+        o, n = self.pages["opt"], w.pages["opt"]; n.vsubs.setChecked(o.vsubs.isChecked()); n.vph.setChecked(o.vph.isChecked()); n.where.set(o.where.value); w.sp.setSizes(self.sp.sizes()); w.show_page(self.cur, True); w.open_spl() if "splw" in shown else None; w.open_gen() if "genw" in shown else None; w.open_settings(place) if place else None
+        W.QApplication.instance().win = w; self.lime.tm.stop(); self.spl_b.tm.stop(); self.auto.stop(); self.close(); self.deleteLater()
 
     def closeEvent(self, e):
         if not self.replacing:
@@ -417,7 +448,7 @@ class Main(W.QMainWindow):
             end = time.time() + 12              # the subs must have time to be switched back on
             while th is not None and th.is_alive() and time.time() < end:
                 W.QApplication.processEvents(); time.sleep(0.05)
-        self.ear.tm.stop(); self.ear.close(); [w.close() for w in (self.splw, self.genw, self.placew) if w is not None]; super().closeEvent(e)
+        self.ear.tm.stop(); self.ear.close(); [w.close() for w in (self.splw, self.genw, self.placew, self.setw) if w is not None]; super().closeEvent(e)
 
 
 def demo():
@@ -440,14 +471,14 @@ def qt_texts(app):
 
 
 def make_app(cfg):
-    B.LANG = I18.LANG = cfg.lang; B.set_theme(cfg.theme); app = W.QApplication.instance() or W.QApplication(sys.argv[:1]); app.setStyle("Fusion"); app.setApplicationName(B.APP); app.setFont(QtGui.QFont("Segoe UI" if sys.platform == "win32" else "Inter", 10)); pg.setConfigOptions(antialias=True); B.paint(app); qt_texts(app); app.setWindowIcon(QtGui.QIcon(f"{B.IMG}/icon.png")); app.setDesktopFileName("limealign"); return app
+    B.LANG = I18.LANG = cfg.lang; B.set_theme(cfg.theme); app = W.QApplication.instance() or W.QApplication(sys.argv[:1]); app.setStyle("Fusion"); app.setApplicationName(B.APP); app.setFont(B.app_font()); pg.setConfigOptions(antialias=True); B.paint(app); qt_texts(app); app.setWindowIcon(QtGui.QIcon(f"{B.IMG}/icon.png")); app.setDesktopFileName("limealign"); return app
 
 
 def main():
     if "--selftest" in sys.argv:
         from .selftest import run
         return run(sys.argv[sys.argv.index("--selftest") + 1:])
-    cfg = H.Config(); app = make_app(cfg); fn = next((x for x in sys.argv[1:] if os.path.isfile(x)), ""); first = not os.path.isfile(H.CONFIG)
+    cfg = H.Config(); app = make_app(cfg); sys.excepthook = trouble.catch; fn = next((x for x in sys.argv[1:] if os.path.isfile(x)), ""); first = not os.path.isfile(H.CONFIG)
     sp = Splash() if wanted(cfg) else None
     if sp:
         sp.start()

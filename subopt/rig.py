@@ -37,7 +37,7 @@ class Rig:
         self.status = status or (lambda text, seconds=0.0: None)
         self.fs = FS_DEVICE            # rate of the biquads in files for manual upload
         self.routing = routing          # None: leave alone; otherwise output -> list of miniDSP inputs (from 0)
-        self.retry = retry or (lambda text: False)
+        self.retry = retry or (lambda err: False)
         self.spl, self.has_spl = M.spl_offset(st, cal)
         self.cur_pos = None
         self.cur_solo = "?"
@@ -114,8 +114,8 @@ class Rig:
         self.cur_solo = "?"
 
     def _dsp(self, fn, what):
-        """A command to the device. One retry is already made inside; if it fails again, we ask "Retry?"
-        and go on from the same step."""
+        """A command to the device. One retry is already made inside; if it fails again, the error is shown
+        with the question whether to try again, and we go on from the same step."""
         from .minidsp_cli import MiniDSPError
         apo = getattr(self.dsp, "label", "") == "Equalizer APO"
         while True:
@@ -123,9 +123,7 @@ class Rig:
                 return fn()
             except MiniDSPError as e:
                 self.log(tr(str(e)) if apo else f"miniDSP: сбой ({what}) — {e}")
-                if not self.retry(t2(f"{e}\n\nПовторить с того же места?", f"{tr(str(e))}\n\nTry again from the same step?") if apo else
-                                  f"miniDSP не принял команду ({what}) и после повторной попытки.\n\n{e}\n\n"
-                                  "Проверьте USB и что программа miniDSP закрыта. Повторить с того же места?"):
+                if not self.retry(e):
                     raise RigError(t2("остановлено: Equalizer APO не принял настройки", "stopped: Equalizer APO did not take the settings") if apo else f"остановлено: miniDSP не принял команду ({what})") from e
                 self.log(f"Повтор: {what}")
 

@@ -145,13 +145,14 @@ class Project:
 
     # ---------- measurements ----------
     def add_files(self, paths):
+        """(measurements that were added, [(path, error), …])"""
         added, errors = [], []
         for p in paths:
             self._n += 1
             try:
                 m = load_measurement(p, f"m{self._n}")
             except Exception as e:      # noqa: BLE001 — show the reason to the user
-                errors.append(f"{p}: {e}")
+                errors.append((p, e))
                 continue
             self.measurements.append(m); added.append(m)
             self.label(m)

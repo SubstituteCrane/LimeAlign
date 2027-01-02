@@ -13,6 +13,7 @@ from dataclasses import dataclass, field, asdict, replace
 import numpy as np
 
 from . import device, dsp, pool
+from .i18n import t2
 from .polish import polish, polish_many
 
 FS_MODEL = 96000.0
@@ -210,7 +211,7 @@ class Problem:
             for j, sid in enumerate(sub_ids):
                 m = meas_by_pos_sub[(p, sid)]
                 if self.f[0] < m.freq[0] - 1e-6 or self.f[-1] > m.freq[-1] + 1e-6:
-                    raise ValueError(f"замер {m.filename} не покрывает диапазон {s.f_lo:g}–{s.f_hi:g} Гц")
+                    raise ValueError(t2(f"замер {m.filename} не покрывает диапазон {s.f_lo:g}–{s.f_hi:g} Гц", f"{m.filename} does not cover the range {s.f_lo:g}–{s.f_hi:g} Hz"))
                 self.H[i, j] = dsp.interp_complex(m.freq, m.H, self.f)
         self.S = dsp.smoothing_matrix(self.f, s.smoothing)
         self.T = target_curve(self.f, s)
@@ -538,11 +539,11 @@ def params_to_x(prob: Problem, params: list[dict]) -> np.ndarray:
     return x
 
 
-def predict(parts: list, params: list[dict] | None, cons: list[SubConstraint], f: np.ndarray, with_hp=True):
-    """Computed sum of the subs at a position: parts are the measurements of each sub there."""
+def predict(parts: list, params: list[dict] | None, cons: list[SubConstraint], f: np.ndarray, with_hp=True, interp=dsp.interp_complex):
+    """Computed sum of the subs at a position: parts are the measurements of each sub there. interp: how to read them between their points, interp_fine for charts."""
     tot = np.zeros(len(f), complex)
     for j, m in enumerate(parts):
-        H = np.interp(f, m.freq, m.H.real) + 1j * np.interp(f, m.freq, m.H.imag)
+        H = interp(m.freq, m.H, f)
         if params is not None:
             H = H * sub_filter(params[j], cons[j], f, with_hp=with_hp)
         elif with_hp and (cons[j].subsonic_hz or cons[j].lt):

@@ -140,8 +140,8 @@ class Figure(W.QWidget):
 
 def figure(now, unit="", was=None, color=None):
     """The number itself, and in front of it what it was before."""
-    head = f"<span style='font-size: 13pt; color: {B.MUTED}'>{was} → </span>" if was is not None else ""
-    return head + f"<span style='font-size: 18pt; font-weight: 600; color: {color or B.FG}'>{now}</span>" + (f" <span style='color: {B.MUTED}'>{unit.strip()}</span>" if unit else "")
+    head = f"<span style='font-size: {B.pts(13):.2f}pt; color: {B.MUTED}'>{was} → </span>" if was is not None else ""
+    return head + f"<span style='font-size: {B.pts(18):.2f}pt; font-weight: 600; color: {color or B.FG}'>{now}</span>" + (f" <span style='color: {B.MUTED}'>{unit.strip()}</span>" if unit else "")
 
 
 class Chips(W.QWidget):

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import math
 import os
+import re
+import sys
 import time
 
 import numpy as np
@@ -13,7 +15,7 @@ from PySide6.QtCore import Qt
 from . import icons
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VERSION = "1.0 beta 20"
+VERSION = "1.0 beta 21"
 AUTHOR = "SubstituteCrane"
 REPO = "https://github.com/SubstituteCrane/LimeAlign"
 BEER = ""                       # donation page; while it is empty there is no button
@@ -38,13 +40,34 @@ LANG = "ru"
 IMG = os.path.join(HERE, "assets").replace(os.sep, "/")
 
 
+# One size everywhere. Sizes in points were chosen at 96 dots per inch, as in Windows and Linux. macOS counts 72, and the same points come out a quarter smaller than the fields and gaps around them
+PT = 96 / 72 if sys.platform == "darwin" else 1.0
+MONO = {"win32": "Consolas", "darwin": "Menlo"}.get(sys.platform, "'DejaVu Sans Mono', monospace")      # even figures: logs and hints on charts
+
+
 def t(ru, en):
     return en if LANG == "en" else ru
 
 
+def pts(n):
+    """Size of a font in points for this system."""
+    return n * PT
+
+
+def css(text):
+    """The same for a style or rich text: every "10pt" in it."""
+    return text if PT == 1 else re.sub(r"(?<![\w.#])(\d+(?:\.\d+)?)pt\b", lambda m: f"{float(m.group(1)) * PT:.2f}pt", text)
+
+
+def app_font():
+    """The font of the interface. A name the system does not have must not be asked for: macOS then searches all its fonts and the program starts slower."""
+    D = QtGui.QFontDatabase; name = "Segoe UI" if sys.platform == "win32" else "Inter" if sys.platform != "darwin" and D.hasFamily("Inter") else ""
+    f = QtGui.QFont(name) if name else D.systemFont(D.SystemFont.GeneralFont); f.setPointSizeF(pts(10)); return f
+
+
 def qss():
     ic = f"{IMG}/{THEME}"
-    return f"""
+    return css(f"""
 * {{ font-size: 10pt; }}
 QMainWindow, QDialog, QWidget#page {{ background: {BG}; }}
 QWidget {{ color: {FG}; }}
@@ -60,6 +83,7 @@ QLabel#small {{ color: {MUTED}; font-size: 9pt; }}
 QLabel#h1 {{ font-size: 16pt; font-weight: 700; }}
 QLabel#sub {{ color: {MUTED}; font-size: 11pt; }}
 QLabel#h {{ font-size: 11pt; font-weight: 600; }}
+QLabel#big2 {{ font-size: 13pt; font-weight: 700; }}
 QLabel#big {{ font-size: 20pt; font-weight: 600; }}
 QLabel#word {{ color: {MUTED}; font-size: 12pt; }}
 QPushButton#tok {{ background: transparent; border: none; border-bottom: 2px solid {FAINT}; border-radius: 0; padding: 1px 3px 2px 3px; font-size: 12pt; font-weight: 600; min-height: 22px; }}
@@ -136,7 +160,7 @@ QPushButton#fold:hover {{ color: {ACC}; }}
 QMenu {{ background: {PANEL}; border: 1px solid {LINE}; padding: 4px 0; }} QMenu::item {{ padding: 5px 26px 5px 26px; }} QMenu::item:selected {{ background: {SEG}; }} QMenu::item:disabled {{ color: {OFF}; }}
 QMenu::separator {{ height: 1px; background: {LINE}; margin: 4px 8px; }} QMenu::section {{ color: {MUTED}; padding: 4px 12px; }} QMenu::icon {{ padding-left: 8px; }} QMenu::indicator {{ width: 14px; height: 14px; left: 7px; }}
 QMenu::indicator:checked {{ image: url("{ic}-on.svg"); }} QMenu::indicator:unchecked {{ image: url("{ic}-off.svg"); }} QMenu::indicator:exclusive:checked {{ image: url("{ic}-ron.svg"); }} QMenu::indicator:exclusive:unchecked {{ image: url("{ic}-roff.svg"); }}
-"""
+""")
 
 
 def set_theme(name):
@@ -247,9 +271,9 @@ class Segments(W.QWidget):
     def __init__(self, items, value):
         super().__init__(); self.setObjectName("segs"); self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground); self.setSizePolicy(W.QSizePolicy.Policy.Maximum, W.QSizePolicy.Policy.Fixed)
         h = W.QHBoxLayout(self); h.setContentsMargins(2, 2, 2, 2); h.setSpacing(2)
-        g = W.QButtonGroup(self); self.value = value; self.btn = {}
+        g = W.QButtonGroup(self); self.value = value; self.btn = {}; bold = app_font(); bold.setWeight(QtGui.QFont.Weight.DemiBold); wide = QtGui.QFontMetrics(bold).horizontalAdvance
         for k, text in items:
-            b = W.QPushButton(text); b.setObjectName("seg"); b.setCheckable(True); b.setChecked(k == value)
+            b = W.QPushButton(text); b.setObjectName("seg"); b.setMinimumWidth(wide(text) + 26); b.setCheckable(True); b.setChecked(k == value)
             b.clicked.connect(lambda _=0, k=k: self._pick(k)); g.addButton(b); h.addWidget(b); self.btn[k] = b
 
     def _pick(self, k):
@@ -502,6 +526,48 @@ def close_popups():
         w.close()
 
 
+def over(win):
+    """The window a question must open over: the open dialog or the window the person works in, otherwise the main one."""
+    w = W.QApplication.activeModalWidget() or W.QApplication.activeWindow(); return w if w is not None and w.isVisible() and isinstance(w, (W.QDialog, W.QMainWindow)) else win
+
+
+def front(d):
+    """A question must not open under a window that stays above all others, such as the generator."""
+    top = Qt.WindowType.WindowStaysOnTopHint
+    if any(w.isVisible() and w.windowFlags() & top for w in W.QApplication.topLevelWidgets() if w is not d):
+        d.setWindowFlag(top, True)
+    return d
+
+
+class SideWindow(W.QDialog):
+    """A window beside the program: the generator, the SPL meter. Until the person decides otherwise, it stays above all other windows."""
+
+    def __init__(self, app, flag):
+        super().__init__(app, Qt.WindowType.Window); self.app = app; self.flag = flag; self.setObjectName("page"); on = bool(app.cfg.flags.get(flag, True)); self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, on)
+        self.top = check(t("Поверх других окон", "Keep on top"), on, self.set_top, t("Окно остаётся на виду, когда вы работаете в другой программе", "The window stays in sight while you work in another program"))
+
+    def set_top(self, on):
+        shown, g = self.isVisible(), self.geometry(); self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, bool(on)); self.app.cfg.flags[self.flag] = bool(on); self.app.cfg.save()
+        if shown:                                # Qt hides a window when its flags change
+            self.setGeometry(g); self.show()
+
+    def event(self, e):
+        """While a question or a file dialog waits for an answer, the window goes down: otherwise it could cover the question."""
+        if e.type() in (e.Type.WindowBlocked, e.Type.WindowUnblocked) and self.windowHandle() is not None and self.top.isChecked():
+            self.windowHandle().setFlag(Qt.WindowType.WindowStaysOnTopHint, e.type() == e.Type.WindowUnblocked)
+        return super().event(e)
+
+    def reject(self):
+        self.close()                             # Esc does the same as the cross
+
+    def closeEvent(self, e):
+        e.accept()                               # the one of QDialog calls reject(), and the window would stay open
+
+    def keyPressEvent(self, e):
+        """Enter finishes a number in a field. It must not press a button, as it does in an ordinary dialog."""
+        e.accept() if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) else super().keyPressEvent(e)
+
+
 def clear_layout(lay):
     while lay.count():
         i = lay.takeAt(0)
@@ -525,7 +591,7 @@ def fill(tab, rows, colors=None):
 class LogBox(W.QPlainTextEdit):
     def __init__(self):
         super().__init__(); self.setReadOnly(True); self.setMaximumBlockCount(2000); self.setFrameShape(W.QFrame.Shape.NoFrame)
-        self.setStyleSheet(f"background: {FIELD}; border-radius: 6px; padding: 6px; font-family: Consolas, 'DejaVu Sans Mono', monospace; font-size: 9pt;")
+        self.setStyleSheet(css(f"background: {FIELD}; border-radius: 6px; padding: 6px; font-family: {MONO}; font-size: 9pt;"))
 
     def add(self, text):
         self.appendPlainText(time.strftime("%H:%M:%S  ") + text)

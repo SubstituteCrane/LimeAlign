@@ -9,13 +9,13 @@ from PySide6.QtCore import Qt
 
 from subopt import audio_io, measure as M
 from . import base as B, hw as H
-from .base import t, label, button, row, num, frame, Segments
+from .base import t, label, button, row, num, frame, Segments, SideWindow
 
 
-class GeneratorWindow(W.QDialog):
+class GeneratorWindow(SideWindow):
     def __init__(self, app):
-        super().__init__(app, Qt.WindowType.Window); self.app = app; self.gen = None; self.want = None; self.cur = "?"
-        self.setWindowTitle(t("Генератор · ", "Generator · ") + B.APP); self.setObjectName("page"); self.setMinimumWidth(460)
+        super().__init__(app, "gen_top"); self.gen = None; self.want = None; self.cur = "?"
+        self.setWindowTitle(t("Генератор · ", "Generator · ") + B.APP); self.setMinimumWidth(460)
         v = W.QVBoxLayout(self); v.setContentsMargins(12, 12, 12, 12); v.setSpacing(8)
         c, a = frame(); v.addWidget(c)
         self.kind = Segments([("tone", t("Тон", "Tone")), ("sweep", t("Свип по кругу", "Looping sweep")), ("noise", t("Шум", "Noise"))], "tone"); self.kind.changed.connect(lambda _k: self.apply()); a.addLayout(row(self.kind, None))
@@ -30,7 +30,7 @@ class GeneratorWindow(W.QDialog):
         self.lv = num(-30, -60, M.MAX_LEVEL_DBFS, 0, " dBFS"); self.lv.valueChanged.connect(lambda _v: self.apply()); a.addLayout(row(label(t("Уровень", "Level"), "muted"), self.lv, None))
         c, a = frame(t("Какой саб играет", "Which sub plays")); v.addWidget(c); self.box = W.QHBoxLayout(); a.addLayout(self.box); self.hint = label("", "muted", True); a.addWidget(self.hint)
         w = label(t("Начинайте тихо. Тон ниже настройки порта быстро выводит динамик саба за предел хода.", "Start quietly. A tone below the port tuning quickly drives the cone past its limit."), wrap=True); w.setStyleSheet(f"color: {B.WARN};"); v.addWidget(w)
-        self.go = button(t("Включить", "Play"), self.toggle, "go"); v.addLayout(row(button(t("Открыть SPL-метр", "Open the SPL meter"), app.open_spl), None, self.go))
+        self.go = button(t("Включить", "Play"), self.toggle, "go"); v.addLayout(row(button(t("Открыть SPL-метр", "Open the SPL meter"), app.open_spl), None, self.top, self.go))
         self.tm = QtCore.QTimer(self, interval=100); self.tm.timeout.connect(self.tick); self.refresh()
 
     def set_f(self, f, typed):
@@ -107,6 +107,3 @@ class GeneratorWindow(W.QDialog):
         if self.playing():
             self.app.job.stop()
         super().closeEvent(e)
-
-    def reject(self):
-        self.close()

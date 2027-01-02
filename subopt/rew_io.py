@@ -65,8 +65,9 @@ class Measurement:
 
 
 def _read_text(path: str) -> str:
-    raw = open(path, "rb").read()
-    for enc in ENCODINGS:
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    for enc in (("utf-16",) if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else ("utf-8-sig",) + ENCODINGS[1:]):
         try:
             return raw.decode(enc)
         except UnicodeDecodeError:

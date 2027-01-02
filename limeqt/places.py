@@ -11,7 +11,7 @@ from PySide6.QtCore import Qt
 
 from subopt import places as Q
 from subopt.i18n import tr
-from . import base as B, hw as H
+from . import base as B, hw as H, trouble
 from .base import t, label, button, row, num, check, combo, frame, fill
 
 
@@ -22,7 +22,7 @@ def made_up(m, place, pid):
 
 
 class PlacesWindow(W.QDialog):
-    done = QtCore.Signal(object); prog = QtCore.Signal(int, int, bool); fail = QtCore.Signal(str)
+    done = QtCore.Signal(object); prog = QtCore.Signal(int, int, bool); fail = QtCore.Signal(object)
 
     def __init__(self, app):
         super().__init__(app); self.app = app; self.th = None; self.ev = threading.Event(); self.res = []; self.lock = False; self.shown = None; self.setObjectName("page"); self.setWindowTitle(t("Куда поставить сабы", "Where to put the subs")); self.resize(940, 720); v = W.QVBoxLayout(self); v.setContentsMargins(14, 12, 14, 12); v.setSpacing(8)
@@ -120,7 +120,7 @@ class PlacesWindow(W.QDialog):
         if fs:
             self.q; self.word(); n, bad = Q.read_files(self.p, fs); self.drop(); self.refresh(); self.app.changed()
             if bad:
-                W.QMessageBox.warning(self, B.APP, t(f"Добавлено: {n}. Не подошли (нужны фаза и имена вида PLACE1-POS1.txt):\n\n", f"Added: {n}. Not accepted (phase and names like PLACE1-POS1.txt are needed):\n\n") + "\n".join(tr(x) for x in bad[:12]))
+                trouble.files(self.app, bad, n, places=True)
 
     # ---- measuring
     def measure(self):
@@ -170,7 +170,7 @@ class PlacesWindow(W.QDialog):
             try:
                 self.done.emit(Q.search(p, lambda *a: self.prog.emit(*a), self.ev.is_set))
             except Exception as e:                   # noqa: BLE001
-                self.fail.emit(str(e))
+                self.fail.emit(e)
         self.th = threading.Thread(target=work, daemon=True); self.th.start(); self.buttons()
 
     def progress(self, k, n, full):
@@ -180,7 +180,7 @@ class PlacesWindow(W.QDialog):
         self.th = None; self.bar.setRange(0, 1); self.bar.setValue(0); self.buttons()
 
     def failed(self, e):
-        self.idle(); W.QMessageBox.warning(self, B.APP, tr(e))
+        self.idle(); trouble.show(self.app, e, "run")
 
     def finished_(self, res):
         self.idle()

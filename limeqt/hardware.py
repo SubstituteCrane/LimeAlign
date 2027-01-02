@@ -1,16 +1,16 @@
-"""Hardware page: audio, sweep, miniDSP or an own equalizer."""
+"""Settings: audio, sweep, miniDSP or an own equalizer, language and theme. They open in a window of their own over the program."""
 from __future__ import annotations
 
 import os
 import sys
 
-from PySide6 import QtGui, QtWidgets as W
+from PySide6 import QtCore, QtGui, QtWidgets as W
 from PySide6.QtCore import Qt
 
 from subopt import apo as A, device, measure as M
 from subopt.apo import CHANNELS
 from subopt.i18n import tr
-from . import base as B, hw as H
+from . import base as B, hw as H, trouble
 from .base import t, label, button, row, check, num, combo, frame, Segments, DockPage, LogBox, clear_layout
 
 
@@ -18,9 +18,9 @@ class HardwarePage(DockPage):
     def __init__(self, app):
         super().__init__(app); self.hw = app.cfg.hw; hw = self.hw; self.lock = True
         c = W.QWidget(); c.setObjectName("page"); sc = W.QScrollArea(); sc.setWidgetResizable(True); sc.setFrameShape(W.QFrame.Shape.NoFrame); sc.setWidget(c); sc.setStyleSheet(f"QScrollArea {{ background: {B.BG}; }}"); self.setCentralWidget(sc)
-        v = W.QVBoxLayout(c); v.setContentsMargins(24, 16, 24, 16); v.setSpacing(8); v.addLayout(self.head(t("Настройки", "Settings")))
+        v = W.QVBoxLayout(c); v.setContentsMargins(24, 16, 24, 16); v.setSpacing(8); self.sc = sc
         self.lang = B.Combo(); self.lang.addItems(["Русский", "English"]); self.lang.setCurrentIndex(B.LANG == "en"); self.lang.activated.connect(app.set_lang); self.lang.setAccessibleName(t("Язык", "Language")); dark = B.THEME == "dark"; self.theme = button(t("Светлая тема", "Light theme") if dark else t("Тёмная тема", "Dark theme"), app.set_theme); self.theme.setIcon(QtGui.QIcon(f"{B.IMG}/{'sun' if dark else 'moon'}.svg"))
-        f, a = frame(t("Программа", "Program")); v.addWidget(f); a.addLayout(row(label(t("Язык", "Language"), "muted"), self.lang, self.theme, button(t("Полный экран", "Full screen"), app.full, tip=t("Во весь экран и обратно. С клавиатуры — F11; на ноутбуках часто Fn + F11.", "Full screen and back. On the keyboard: F11; on laptops often Fn + F11.")), None, label(B.VERSION, "muted")))
+        f, a = frame(t("Программа", "Program")); v.addWidget(f); a.addLayout(row(label(t("Язык", "Language"), "muted"), self.lang, self.theme, button(t("Полный экран", "Full screen"), lambda: (app.close_settings(), app.full()), tip=t("Во весь экран и обратно. С клавиатуры — F11; на ноутбуках часто Fn + F11.", "Full screen and back. On the keyboard: F11; on laptops often Fn + F11.")), None, label(B.VERSION, "muted")))
         f, a = frame(); v.addWidget(f); self.en = check(t("Разрешить доступ к микрофону, звуковому выходу и miniDSP или Equalizer APO", "Allow access to the microphone, audio output and miniDSP or Equalizer APO"), hw["enabled"], lambda _=0: self.save()); a.addWidget(self.en)
         a.addWidget(label(t("Выключено — программа работает только с файлами. Интернет и права администратора не нужны никогда.", "When off, the program works with files only. It never needs the internet or administrator rights."), "muted", True))
         g = W.QGridLayout(); g.setSpacing(8); v.addLayout(g); v.addStretch(1)
@@ -43,7 +43,7 @@ class HardwarePage(DockPage):
         for w, k, n, tip in ((self.cal, "cal_path", t("90°, на местах", "90°, at the seats"), t("Микрофон смотрит в потолок. Обычно в имени файла есть 90deg", "The microphone points at the ceiling. The file name usually has 90deg")), (self.cal0, "cal_path0", t("0°, вблизи", "0°, near field"), t("Микрофон смотрит на диффузор. Обычно это файл без 90deg в имени", "The microphone points at the cone. Usually the file without 90deg in its name"))):
             w.setToolTip(f"<p>{tip}</p>"); a.addLayout(row(label(n, "muted"), w, None, button(t("Выбрать", "Choose"), lambda k=k: self.pick_cal(k), tip=tip), button("✕", lambda k=k: self.set_cal("", k), tip=t("Убрать", "Remove"))))
         self.excl = check(t("Монопольный режим WASAPI", "WASAPI exclusive mode"), hw["exclusive"], lambda _=0: self.save(), t("Звук идёт мимо микшера и «улучшений» Windows, другие программы в это время молчат. Для устройств, у которых в названии WASAPI. С Equalizer APO не работает: звук прошёл бы мимо его фильтров.", "Sound bypasses the Windows mixer and enhancements; other programs stay silent meanwhile. For devices with WASAPI in the name. Not with Equalizer APO: the sound would bypass its filters.")); a.addWidget(self.excl)
-        a.addWidget(label(t("Уровень в дБ SPL", "Level in dB SPL"), "muted")); self.spl = label("", None, True); a.addWidget(self.spl); a.addLayout(row(button(t("Калибровать в SPL-метре", "Calibrate in the SPL meter"), app.open_spl), button(t("Сбросить", "Reset"), self.drop_spl), None)); a.addStretch(1)
+        a.addWidget(label(t("Уровень в дБ SPL", "Level in dB SPL"), "muted")); self.spl = label("", None, True); a.addWidget(self.spl); a.addLayout(row(button(t("Калибровать в SPL-метре", "Calibrate in the SPL meter"), lambda: (app.close_settings(), app.open_spl())), button(t("Сбросить", "Reset"), self.drop_spl), None)); a.addStretch(1)
         # --- equalizer
         f, a = frame(t("Чем управляем сабами", "What controls the subs")); g.addWidget(f, 0, 1); self.eq = Segments([("mini", "miniDSP"), ("apo", "Equalizer APO"), ("own", t("Свой эквалайзер", "Own equalizer"))], "mini"); self.eq.changed.connect(self.pick_eq); a.addLayout(row(self.eq, None))
         self.mini = W.QWidget(); m = W.QVBoxLayout(self.mini); m.setContentsMargins(0, 0, 0, 0); m.setSpacing(8); a.addWidget(self.mini)
@@ -67,7 +67,7 @@ class HardwarePage(DockPage):
         for i, (k_, n, lo, hi, dec, suf, st) in enumerate((("level_dbfs", t("Уровень", "Level"), -60, M.MAX_LEVEL_DBFS, 1, " dBFS", 1), ("length_s", t("Длительность", "Length"), 1, 60, 1, sec, 1), ("f1", t("От", "From"), 5, 200, 0, hz, 1), ("f2", t("До", "To"), 50, 2000, 0, hz, 10), ("tail_s", t("Хвост", "Tail"), 0.2, 10, 1, sec, 0.5), ("lead_s", t("Тон перед замером", "Tone before measuring"), 0, 15, 1, sec, 0.5), ("noise_s", t("Замер шума", "Noise time"), 1, 30, 0, sec, 1), ("ir_right_ms", t("Окно импульса", "Impulse window"), 100, 5000, 0, t(" мс", " ms"), 100), ("fs", t("Дискретизация", "Sample rate"), 8000, 192000, 0, hz, 100))):
             x = self.sv[k_] = num(s[k_], lo, hi, dec, suf, st); x.valueChanged.connect(lambda _v: self.save()); q2.addWidget(label(n, "muted"), i // 2, i % 2 * 2); q2.addWidget(x, i // 2, i % 2 * 2 + 1)
         self.sv["lead_s"].setToolTip("<p>" + t("Негромкий низкий тон перед каждым замером. Он будит ресивер и сабы, а программа по нему проверяет, что саб играет с самого начала. Если саб просыпается дольше, увеличьте время. 0 — без тона.", "A low tone before every measurement. It wakes the receiver and the subs, and shows the program that the sub plays from the very start. If a sub takes longer to wake up, make it longer. 0: no tone.") + "</p>")
-        g.setColumnStretch(0, 1); g.setColumnStretch(1, 1); self.log = LogBox(); self.log.setFixedHeight(110); self.log.hide(); v.addWidget(self.log); self.rst = button(t("Сбросить настройки оборудования", "Reset the hardware settings"), self.reset_all, tip=t("Вернуть всё на этой странице к начальным значениям. Сначала спросит.", "Return everything on this page to its initial state. It asks first.")); v.addLayout(row(None, self.rst)); self.lock = False
+        g.setColumnStretch(0, 1); g.setColumnStretch(1, 1); self.log = LogBox(); self.log.setFixedHeight(110); self.log.hide(); v.addWidget(self.log); self.rst = button(t("Сбросить настройки оборудования", "Reset the hardware settings"), self.reset_all, tip=t("Вернуть всё в этом окне к начальным значениям. Сначала спросит.", "Return everything in this window to its initial state. It asks first.")); v.addLayout(row(None, self.rst)); self.lock = False
 
     def shared_row(self):
         """Shared PEQ on the miniDSP input: the program cannot find out what goes through the input."""
@@ -171,19 +171,21 @@ class HardwarePage(DockPage):
             hw[k] = int(x.value())
         for k, x in self.sv.items():
             hw["sweep"][k] = int(x.value()) if k == "fs" else x.value()
-        hw["n_out"] = max(hw["n_out"], hw["sub_ch"], hw["ref_ch"]); hw["sweep"]["f2"] = max(hw["sweep"]["f2"], hw["sweep"]["f1"] + 20); self.app.hw_changed()
+        need = max(hw["sub_ch"], hw["ref_ch"]); few = hw["n_out"] < need; hw["n_out"] = max(hw["n_out"], need); hw["sweep"]["f2"] = max(hw["sweep"]["f2"], hw["sweep"]["f1"] + 20); self.app.hw_changed()
+        if few:                                 # otherwise the number jumps back without a word
+            self.app.say(t("«Каналов выхода» не может быть меньше, чем «Канал саба» и «Канал опоры». Сначала уменьшите их.", "Output channels cannot be fewer than Sub channel and Reference channel. Lower those first."))
 
     def say(self, x):
         self.log.show(); self.log.add(x)
 
     def devices(self):
         if not self.hw["enabled"]:
-            return self.app.say(t("Сначала разрешите доступ наверху страницы.", "Allow access at the top of the page first."))
+            return self.app.say(t("Сначала разрешите доступ наверху «Настроек».", "Allow access at the top of Settings first."))
         try:
             from subopt.audio_io import SoundCard, label as dev_name
             ds = SoundCard.devices()
         except Exception as e:                  # noqa: BLE001
-            W.QMessageBox.warning(self, B.APP, tr(str(e))); return
+            trouble.show(self.app, e); return
         self.lock = True
         for x, k, m in ((self.ind, "in_dev", "max_in"), (self.outd, "out_dev", "max_out")):
             x.clear(); x.addItems([t("по умолчанию", "default")] + list(dict.fromkeys(dev_name(d, ds) for d in ds if d[m] > 0)))
@@ -195,7 +197,7 @@ class HardwarePage(DockPage):
             try:
                 M.Calibration.load(fn)
             except Exception as e:              # noqa: BLE001
-                W.QMessageBox.warning(self, B.APP, tr(str(e))); return
+                trouble.show(self.app, e, "cal", fn); return
             other = "cal_path0" if k == "cal_path" else "cal_path"; d, n = os.path.split(fn); a, e = os.path.splitext(n)
             if not self.hw[other]:                  # UMIK files come in pairs: 7012345.txt and 7012345_90deg.txt
                 n2 = a.replace("_90deg", "") + e if k == "cal_path" else a + "_90deg" + e
@@ -243,7 +245,7 @@ class HardwarePage(DockPage):
             try:
                 A.ApoEQ(self.hw["apo_dir"]).remove()
             except Exception as e:              # noqa: BLE001
-                W.QMessageBox.warning(self, B.APP, tr(str(e))); return
+                trouble.show(self.app, e, "apo"); return
             self.app.cfg.state.pop(self.app.cfg.key(), None); self.app.cfg.save(); self.app.hw_changed()
 
     def pick_exe(self):
@@ -257,7 +259,7 @@ class HardwarePage(DockPage):
             self.app.job.start(dsp.probe, lambda r: self.say(who + (str(r).strip() or t("пустой ответ", "empty answer"))), mic=False)
 
     def reset_all(self):
-        """Everything on this page back to the defaults. Projects, levels, SPL calibration and the record of what is in the presets stay."""
+        """Everything in this window back to the defaults. Projects, levels, SPL calibration and the record of what is in the presets stay."""
         app = self.app
         if not app.idle():
             return
@@ -286,4 +288,53 @@ class HardwarePage(DockPage):
             rt = {H.out_of(self.p, x): H.INPUTS.get(str(x.get("dsp_in", "1")), [0]) for x in self.p.subs} if self.hw["routing_on"] else None
             self.say(s["name"] + "\n" + preview(int(self.hw["preset"]), [(H.out_of(self.p, x), q, c) for x, q, c in zip(self.p.subs, self.p.with_trim(s["params"]), self.p.cons_list())], self.hw["subsonic"], rt, int(self.hw["dsp_fs"]), H.shared_inputs(self.app)))
         except Exception as e:                  # noqa: BLE001
-            W.QMessageBox.warning(self, B.APP, tr(str(e)))
+            trouble.show(self.app, e)
+
+
+class SettingsWindow(W.QDialog):
+    """The settings over the program. While they are open, the program waits; every change is saved at once."""
+
+    def __init__(self, app, page):
+        super().__init__(app); self.app = app; self.page = page; self.setObjectName("page"); self.setWindowTitle(t("Настройки · ", "Settings · ") + B.APP); self.setWindowModality(Qt.WindowModality.ApplicationModal); v = W.QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0); v.addWidget(page, 1); page.show()
+        foot = W.QWidget(); foot.setObjectName("foot"); foot.setAttribute(Qt.WidgetAttribute.WA_StyledBackground); h = W.QHBoxLayout(foot); h.setContentsMargins(24, 10, 24, 10); h.setSpacing(12); v.addWidget(foot)
+        self.status = label("", "muted", True); self.status.setMinimumWidth(60); self.status.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Preferred); self.prog = W.QProgressBar(); self.prog.setTextVisible(False); self.prog.setFixedSize(130, 6); self.stop_b = button(t("Остановить", "Stop"), app.stop, "act"); self.shut = button(t("Закрыть", "Close"), self.close, "go"); self.shut.setMinimumWidth(110)
+        h.addWidget(self.status, 1); h.addWidget(self.prog); h.addWidget(self.stop_b); h.addWidget(self.shut); j = app.job; j.statused.connect(self.working); j.progressed.connect(self.working); j.busy_changed.connect(self.busy); app.prog.valueChanged.connect(self.prog.setValue); self.late = QtCore.QTimer(self, singleShot=True, interval=9000); self.late.timeout.connect(lambda: self.busy(j.busy())); self.busy(j.busy())
+        for b in self.findChildren(W.QPushButton):
+            b.setAutoDefault(False)
+
+    def start(self, place=None):
+        """Open over the middle of the program, not larger than the screen."""
+        g = self.app.frameGeometry(); a = self.app.screen().availableGeometry(); w, h = min(1120, a.width() - 40), min(900, a.height() - 70)
+        if place:
+            self.setGeometry(place[0])
+        elif not self.isVisible():
+            self.resize(w, h); self.move(max(a.left() + 10, min(g.center().x() - w // 2, a.right() - w - 10)), max(a.top() + 10, min(g.center().y() - h // 2, a.bottom() - h - 40)))
+        self.busy(self.app.job.busy()); B.front(self) if not self.isVisible() else None; self.show(); self.raise_(); self.activateWindow(); self.shut.setFocus()
+        if place:
+            W.QApplication.processEvents(QtCore.QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents); self.page.sc.verticalScrollBar().setValue(place[1])
+
+    def place(self):
+        return self.geometry(), self.page.sc.verticalScrollBar().value()
+
+    def say(self, text):
+        self.status.setText(text); self.status.setToolTip(text); self.late.start()
+
+    def working(self, text, x):
+        """A job says what it does. The bar repeats the one in the main window."""
+        self.late.stop(); self.status.setText(text); self.prog.setVisible(x > 0)
+
+    def busy(self, on):
+        self.stop_b.setVisible(on); self.prog.setVisible(on and not self.app.prog.isHidden()); self.prog.setValue(self.app.prog.value())
+        if on:
+            self.late.stop(); self.status.setText(self.app.status.text())
+        elif not self.late.isActive():
+            self.status.setText(t("Изменения сохраняются сразу.", "Changes are saved at once."))
+
+    def keyPressEvent(self, e):
+        """Enter finishes a number in a field, it does not close the window."""
+        e.accept() if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) else super().keyPressEvent(e)
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        if not e.spontaneous():                  # closed, not minimised
+            QtCore.QTimer.singleShot(0, self.app.settings_closed)

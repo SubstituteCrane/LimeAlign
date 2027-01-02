@@ -16,6 +16,7 @@ from PySide6 import QtCore, QtGui, QtWidgets as W
 from PySide6.QtCore import Qt
 
 from subopt import dsp
+from subopt.target import cubic
 from . import base as B
 from .base import t
 
@@ -24,6 +25,7 @@ RUN = {}                        # chart key -> frozen curves, marks and the diff
 HOOK = dict(save=lambda: None, sub=lambda _id, _c: None, notes=lambda _k: [], touch=lambda: None)
 SPAN = 50.0                     # dB, height of the fixed scale
 SMOOTH = (48, 24, 12, 6, 3)
+FINE = 192                      # points per octave on the picture: a step of 1-2 pixels, so the line has no corners
 REACH = (0.0, math.log10(40000))          # log10 Hz: no frequency chart can be zoomed or moved beyond 1 Hz to 40 kHz
 
 
@@ -67,12 +69,32 @@ class HzAxis(pg.AxisItem):
         return r
 
 
+def flow(x, y):
+    """More points where they are too far apart (x: log10 Hz), along a smooth curve that passes through all given points and adds no humps."""
+    x, y = np.asarray(x, float), np.asarray(y, float); step = math.log10(2) / FINE * 1.01
+    if len(x) < 3 or not np.any(np.diff(x) > step):
+        return x, y
+    ok = np.isfinite(x) & np.isfinite(y); cut = np.flatnonzero(~(ok[1:] & ok[:-1] & (np.diff(x) > 0))) + 1; X, Y = [], []          # breaks and vertical jumps of the phase stay as they are
+    for a, b in zip(np.r_[0, cut], np.r_[cut, len(x)]):
+        u, v = x[a:b], y[a:b]
+        if len(u) > 2:
+            n = np.maximum(1, np.ceil(np.diff(u) / step)).astype(int); i = np.repeat(np.arange(len(n)), n); k = np.arange(len(i)) - np.repeat(np.cumsum(n) - n, n); q = np.r_[u[i] + (u[i + 1] - u[i]) * k / n[i], u[-1]]; u, v = q, cubic(u, v, q)
+        X.append(u); Y.append(v)
+    return np.concatenate(X), np.concatenate(Y)
+
+
+class Line(pg.PlotDataItem):
+    """A curve over frequency: whoever sets its points, it is drawn without corners."""
+    def setData(self, *a, **k):
+        super().setData(*(flow(*a) if len(a) == 2 else a), **k)
+
+
 class Legend(W.QWidget):
     """Names of the curves above the plot. A click hides or shows, a double click leaves only this one, hovering dims the rest."""
     H, ROWS = 19, 2
 
     def __init__(self, chart):
-        super().__init__(chart); self.ch = chart; self.items = []; self.box = []; self.hot = None; self.more = 0; self.setMouseTracking(True); f = self.font(); f.setPointSizeF(9); self.setFont(f)
+        super().__init__(chart); self.ch = chart; self.items = []; self.box = []; self.hot = None; self.more = 0; self.setMouseTracking(True); f = self.font(); f.setPointSizeF(B.pts(9)); self.setFont(f)
 
     def fill(self, items):
         """items: [(key, name, colour, dash, visible)]."""
@@ -150,10 +172,10 @@ class Chart(pg.PlotWidget):
         self.cross = None                        # (x, y) of the lines at the cursor, in the units of the view; y is None on a neighbouring chart
         self.pic = None                          # the chart as a picture: the lines move over it and the curves are not drawn again. None: something has changed since
         self.scene().changed.connect(self._stale)
-        self.tip = W.QLabel(self); self.tip.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents); css = f"background: {B.TIPC}; border: 1px solid {B.LINE}; border-radius: 5px; padding: 6px; font-family: Consolas, 'DejaVu Sans Mono', monospace; font-size: 9pt;"
+        self.tip = W.QLabel(self); self.tip.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents); css = B.css(f"background: {B.TIPC}; border: 1px solid {B.LINE}; border-radius: 5px; padding: 6px; font-family: {B.MONO}; font-size: 9pt;")
         self.tip.setStyleSheet(css); self.tip.hide(); self.destroyed.connect(self.tip.deleteLater); self.info = W.QLabel(self); self.info.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents); self.info.setStyleSheet(css); self.info.hide()
         self.legend = Legend(self); self.more = W.QToolButton(self); self.more.setText("⋯"); self.more.setCursor(Qt.CursorShape.PointingHandCursor); self.more.setFocusPolicy(Qt.FocusPolicy.NoFocus); self.more.setAccessibleName(t("Настройки графика", "Chart settings")); self.more.setToolTip(t("Настройки графика (или правый щелчок)", "Chart settings (or a right click)"))
-        self.more.setStyleSheet(f"QToolButton {{ background: {B.BTN}; border: 1px solid {B.LINE}; border-radius: 5px; color: {B.FG}; font-size: 12pt; padding: 0 5px 3px 5px; }} QToolButton:hover {{ border-color: {B.HOVER}; }}"); self.more.setFixedSize(30, 22); self.more.clicked.connect(lambda: self.open_menu(self.more.mapToGlobal(QtCore.QPoint(0, 24)))); self.with_menu = menu; self.more.setVisible(menu and master is None)
+        self.more.setStyleSheet(B.css(f"QToolButton {{ background: {B.BTN}; border: 1px solid {B.LINE}; border-radius: 5px; color: {B.FG}; font-size: 12pt; padding: 0 5px 3px 5px; }} QToolButton:hover {{ border-color: {B.HOVER}; }}")); self.more.setFixedSize(30, 22); self.more.clicked.connect(lambda: self.open_menu(self.more.mapToGlobal(QtCore.QPoint(0, 24)))); self.with_menu = menu; self.more.setVisible(menu and master is None)
         self.scene().sigMouseMoved.connect(self._moved); self.scene().sigMouseClicked.connect(self._clicked); pi.vb.sigRangeChangedManually.connect(self._manual)
         if logx:
             pi.vb.setLimits(xMin=REACH[0], xMax=REACH[1]); self.view(10, 200, 50, 100)
@@ -172,7 +194,7 @@ class Chart(pg.PlotWidget):
 
     def level(self, f, H):
         """Level in dB with the smoothing chosen for this chart. It is only for the picture: the calculation has its own."""
-        n = self.st.get("smooth", self.smooth); return 20 * np.log10(np.abs(H) + 1e-12) if not n else dsp.smooth_db(f, H, n)
+        n = self.st.get("smooth", self.smooth); return 20 * np.log10(np.abs(H) + 1e-12) if not n else dsp.smooth_view(f, H, n)
 
     def off(self):
         return set(self.st.get("off", ()))
@@ -187,14 +209,14 @@ class Chart(pg.PlotWidget):
     def curve(self, f, y, name, color, width=2.0, dash=False, alpha=1.0, z=0, connect=None, key=None, legend=True, fixed=False, silent=False):
         """key: permanent name for hiding and colour; "sub:<id>" follows the sub over the whole program. legend: show it above. fixed: a helper line that is not in the menu; silent: not in the hint."""
         key = key or name; color = color if fixed else self.colour(key, color); on = fixed or key not in self.off(); c = QtGui.QColor(color); c.setAlphaF(alpha)
-        item = pg.PlotDataItem(np.log10(f) if self.logx else f, y, pen=pg.mkPen(c, width=width, style=Qt.PenStyle.DashDotLine if dash == "dot" else Qt.PenStyle.DashLine if dash else Qt.PenStyle.SolidLine), antialias=True, connect=connect or "finite"); item.setZValue(z); item.setVisible(on); self.addItem(item)
+        item = (Line if self.logx else pg.PlotDataItem)(np.log10(f) if self.logx else f, y, pen=pg.mkPen(c, width=width, style=Qt.PenStyle.DashDotLine if dash == "dot" else Qt.PenStyle.DashLine if dash else Qt.PenStyle.SolidLine), antialias=True, connect=connect or "finite"); item.setZValue(z); item.setVisible(on); self.addItem(item)
         if on and not silent:
             self.lines.append((name, np.asarray(f), np.asarray(y), color)); self.dashed[(name, color)] = dash
         self.drawn.append(dict(key=key, name=name, f=np.asarray(f), y=np.asarray(y), color=color, dash=dash, item=item, legend=legend and not fixed and not silent, fixed=fixed, on=on, alpha=alpha)); return item
 
     def band(self, f, lo, hi, color, alpha=0.13):
         """Translucent band under the curves."""
-        c = QtGui.QColor(color); c.setAlphaF(alpha); x = np.log10(f) if self.logx else f; a, b = pg.PlotDataItem(x, lo), pg.PlotDataItem(x, hi); q = pg.FillBetweenItem(a, b, brush=pg.mkBrush(c)); q.setZValue(-4); self.addItem(q, ignoreBounds=True); q.ends = (a, b); return q
+        c = QtGui.QColor(color); c.setAlphaF(alpha); x = np.log10(f) if self.logx else f; T = Line if self.logx else pg.PlotDataItem; a, b = T(x, lo), T(x, hi); q = pg.FillBetweenItem(a, b, brush=pg.mkBrush(c)); q.setZValue(-4); self.addItem(q, ignoreBounds=True); q.ends = (a, b); return q
 
     def names(self):
         """Curves for the legend and the menu: [(key, name, colour, dash, visible)], one entry per key."""
@@ -430,7 +452,7 @@ class Chart(pg.PlotWidget):
             rows += [f"{B.mark(c, ds[(n, c)])} {n[:30]} &nbsp;" + " &nbsp;".join(v) for (n, c), v in out.items()]
         top = self.master or self; words = top.explain(f) if top.explain and top.st.get("explain", True) else []
         if words:
-            rows += ["<span style='font-family: sans-serif'>" + w + "</span>" for w in words]
+            rows += [f"<span style='font-family: \"{W.QApplication.font().family()}\"'>{w}</span>" for w in words]
         self.tip.setText("<br>".join(rows)); self.tip.adjustSize()
         win = self.window()                          # the hint belongs to the window: on a low chart it may stick out
         if self.tip.parent() is not win:
@@ -565,7 +587,7 @@ class Chart(pg.PlotWidget):
 
     def table_text(self):
         """Visible curves as columns. All on the frequencies of the longest one."""
-        L = self.lines; f = max((x[1] for x in L), key=len); cols = [self.out(np.interp(f, a, y, left=np.nan, right=np.nan)) for _n, a, y, _c in L]
+        L = self.lines; f = max((x[1] for x in L), key=len); f = f[::4] if self.logx and len(f) > 8 and f[1] / f[0] < 2 ** (1.1 / FINE) else f; cols = [self.out(np.interp(f, a, y, left=np.nan, right=np.nan)) for _n, a, y, _c in L]
         return "\n".join(["\t".join([self.xunit] + [n for n, *_x in L])] + ["\t".join([f"{a:.2f}"] + ["" if not np.isfinite(c[i]) else f"{c[i]:.2f}" for c in cols]) for i, a in enumerate(f)])
 
     def copy_data(self):

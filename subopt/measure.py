@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, asdict
 
 import numpy as np
 
-from .rew_io import Measurement
+from .rew_io import Measurement, _read_text
 
 
 @dataclass
@@ -308,18 +308,17 @@ class Calibration:
 
     @staticmethod
     def load(path):
-        raw = open(path, "rb").read()
-        for enc in ("utf-8", "cp1251", "latin-1"):
-            try:
-                txt = raw.decode(enc); break
-            except UnicodeDecodeError:
-                continue
+        txt = _read_text(path)
         fs, ds, ps, sens = [], [], [], None
         for line in txt.splitlines():
-            m = re.search(r"Sens\s*Factor\s*=\s*([-+]?\d+(?:\.\d+)?)", line, re.I)
+            m = re.search(r"Sens\s*Factor\s*=\s*([-+]?\d+(?:[.,]\d+)?)", line, re.I)
             if m:
-                sens = float(m.group(1))
-            parts = re.split(r"[\s,;]+", line.strip().strip('"'))
+                sens = float(m.group(1).replace(",", "."))
+            s = line.strip().strip('"')
+            if "." not in s and re.search(r"\d,\d", s) and re.search(r"[\s;]", s):       # "20,0 -0,5": the comma is decimal
+                parts = re.split(r"[\s;]+", s.replace(",", "."))
+            else:
+                parts = re.split(r"[\s,;]+", s)
             try:
                 vals = [float(x) for x in parts if x]
             except ValueError:

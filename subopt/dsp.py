@@ -126,6 +126,22 @@ def interp_complex(f_src, H_src, f_dst):
     return np.interp(f_dst, f_src, H_src.real) + 1j * np.interp(f_dst, f_src, H_src.imag)
 
 
+def interp_fine(f_src, H_src, f_dst):
+    """Complex response between its points along a smooth curve (cubic), not along straight lines: for charts, where there are more points than in the file."""
+    if len(f_src) < 3 or np.any(np.diff(f_src) <= 0):          # the same frequency twice in a file
+        return interp_complex(f_src, H_src, f_dst)
+    i = np.clip(np.searchsorted(f_src, f_dst) - 1, 0, len(f_src) - 2); h = f_src[i + 1] - f_src[i]; u = np.clip((f_dst - f_src[i]) / h, 0, 1); d = np.gradient(H_src, f_src)
+    return (1 + 2 * u) * (1 - u) ** 2 * H_src[i] + u * (1 - u) ** 2 * h * d[i] + u * u * (3 - 2 * u) * H_src[i + 1] + u * u * (u - 1) * h * d[i + 1]
+
+
+def smooth_view(f, H, frac_oct=12):
+    """Smoothing for charts: a bell (Gaussian) instead of a window with sharp edges, as strong as smooth_db. f: a logarithmic grid."""
+    if len(f) < 3:
+        return smooth_db(f, H, frac_oct)
+    s = 0.354 / frac_oct / np.log2(f[1] / f[0]); n = min(int(np.ceil(4 * s)), len(f) - 1); w = np.exp(-0.5 * (np.arange(-n, n + 1) / max(s, 1e-6)) ** 2); c = lambda x: np.convolve(x, w)[n:n + len(f)]
+    return 10 * np.log10(c(absq(H)) / c(np.ones(len(f))) + 1e-20)
+
+
 def smoothing_matrix(f, frac_oct=12):
     lf = np.log2(f)
     S = (np.abs(lf[:, None] - lf[None, :]) <= 1 / (2 * frac_oct)).astype(float)

@@ -26,6 +26,7 @@ import time
 import numpy as np
 
 from . import dsp
+from .i18n import t2
 from .export import biquads, minidsp_text
 from .optimizer import common_of, fold, sub_filter
 
@@ -86,7 +87,7 @@ def build_commands(preset: int, items, folder, write_subsonic=True, mute_others=
             raise MiniDSPError("выход miniDSP должен быть от 1 до 4")
         n = len(biquads(p, fs, c))
         if n > PEQ_SLOTS:
-            raise MiniDSPError(f"выход {out + 1}: {n} биквадов, а в miniDSP только {PEQ_SLOTS}")
+            raise MiniDSPError(t2(f"выход {out + 1}: {n} биквадов, а в miniDSP только {PEQ_SLOTS}", f"output {out + 1}: {n} biquads, but the miniDSP has only {PEQ_SLOTS}"))
         f = os.path.join(folder, f"out{out + 1}_peq.txt")
         with open(f, "w", encoding="utf-8") as fh:
             fh.write(minidsp_text(p, fs, c) if n else "")
